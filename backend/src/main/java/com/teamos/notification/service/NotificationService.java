@@ -5,6 +5,7 @@ import com.teamos.membership.entity.Membership;
 import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.MembershipService;
 import com.teamos.membership.service.OrganizationPermission;
+import com.teamos.notification.dto.NotificationMarkAllReadResponse;
 import com.teamos.notification.dto.NotificationPageResponse;
 import com.teamos.notification.dto.NotificationResponse;
 import com.teamos.notification.dto.NotificationUnreadCountResponse;
@@ -159,6 +160,29 @@ public class NotificationService {
             notification.markAsRead();
         }
         return toResponse(notification);
+    }
+
+    @Transactional
+    public NotificationMarkAllReadResponse markAllCurrentUserNotificationsAsRead(
+            UUID organizationId
+    ) {
+        Membership membership = authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        );
+        UUID recipientId = Objects.requireNonNull(
+                currentUserProvider.getCurrentUserId(),
+                "Authenticated user ID must not be null"
+        );
+        if (!recipientId.equals(membership.getUser().getId())) {
+            throw new IllegalStateException(
+                    "Authenticated actor does not match authorized membership"
+            );
+        }
+
+        return new NotificationMarkAllReadResponse(
+                notificationRepository.markAllUnreadAsRead(recipientId, organizationId)
+        );
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

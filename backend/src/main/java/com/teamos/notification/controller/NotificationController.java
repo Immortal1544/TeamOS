@@ -1,6 +1,7 @@
 package com.teamos.notification.controller;
 
 import com.teamos.notification.dto.NotificationPageResponse;
+import com.teamos.notification.dto.NotificationMarkAllReadResponse;
 import com.teamos.notification.dto.NotificationResponse;
 import com.teamos.notification.dto.NotificationUnreadCountResponse;
 import com.teamos.notification.service.NotificationService;
@@ -37,6 +38,13 @@ public class NotificationController {
             @PathVariable UUID organizationId
     ) {
         return notificationService.countCurrentUserUnreadNotifications(organizationId);
+    }
+
+    @PatchMapping("/read-all")
+    public NotificationMarkAllReadResponse markAllCurrentUserNotificationsAsRead(
+            @PathVariable UUID organizationId
+    ) {
+        return notificationService.markAllCurrentUserNotificationsAsRead(organizationId);
     }
 
     @PatchMapping("/{notificationId}/read")

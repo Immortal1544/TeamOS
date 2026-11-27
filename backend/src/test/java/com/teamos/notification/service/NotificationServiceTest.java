@@ -5,6 +5,7 @@ import com.teamos.membership.entity.Membership;
 import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.MembershipService;
 import com.teamos.membership.service.OrganizationPermission;
+import com.teamos.notification.dto.NotificationMarkAllReadResponse;
 import com.teamos.notification.dto.NotificationResponse;
 import com.teamos.notification.dto.NotificationUnreadCountResponse;
 import com.teamos.notification.entity.Notification;
@@ -395,6 +396,83 @@ class NotificationServiceTest {
                         notificationId
                 )
         );
+    }
+
+    @Test
+    void markAllReadRequiresOrganizationPermission() {
+        UUID organizationId = UUID.randomUUID();
+        when(authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        )).thenThrow(new AccessDeniedException("Access denied"));
+
+        assertThrows(AccessDeniedException.class, () ->
+                notificationService.markAllCurrentUserNotificationsAsRead(organizationId)
+        );
+
+        verifyNoInteractions(notificationRepository);
+    }
+
+    @Test
+    void markAllReadRejectsAuthenticatedUserMismatchBeforeRepositoryAccess() {
+        UUID organizationId = UUID.randomUUID();
+        UUID authenticatedUserId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID authorizedUserId = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        Membership membership = mock(Membership.class);
+        User authorizedUser = mock(User.class);
+        when(authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        )).thenReturn(membership);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(authenticatedUserId);
+        when(membership.getUser()).thenReturn(authorizedUser);
+        when(authorizedUser.getId()).thenReturn(authorizedUserId);
+
+        assertThrows(IllegalStateException.class, () ->
+                notificationService.markAllCurrentUserNotificationsAsRead(organizationId)
+        );
+
+        verifyNoInteractions(notificationRepository);
+    }
+
+    @Test
+    void markAllReadUsesAuthenticatedRecipientAndOrganizationAndReturnsUpdatedCount() {
+        UUID organizationId = UUID.randomUUID();
+        UUID recipientId = UUID.randomUUID();
+        authorize(organizationId, recipientId);
+        when(notificationRepository.markAllUnreadAsRead(recipientId, organizationId))
+                .thenReturn(12);
+
+        NotificationMarkAllReadResponse response =
+                notificationService.markAllCurrentUserNotificationsAsRead(organizationId);
+
+        assertEquals(12L, response.updatedCount());
+        verify(notificationRepository).markAllUnreadAsRead(recipientId, organizationId);
+        verify(notificationRepository, never())
+                .findAllByRecipient_IdAndOrganization_IdOrderByCreatedAtDescIdDesc(
+                        any(),
+                        any(),
+                        any()
+                );
+        verify(notificationRepository, never())
+                .findByIdAndRecipient_IdAndOrganization_Id(any(), any(), any());
+        verify(notificationRepository, never())
+                .countByRecipient_IdAndOrganization_IdAndReadAtIsNull(any(), any());
+    }
+
+    @Test
+    void markAllReadReturnsZeroWhenRepositoryUpdatesNoRows() {
+        UUID organizationId = UUID.randomUUID();
+        UUID recipientId = UUID.randomUUID();
+        authorize(organizationId, recipientId);
+        when(notificationRepository.markAllUnreadAsRead(recipientId, organizationId))
+                .thenReturn(0);
+
+        NotificationMarkAllReadResponse response =
+                notificationService.markAllCurrentUserNotificationsAsRead(organizationId);
+
+        assertEquals(0L, response.updatedCount());
+        verify(notificationRepository).markAllUnreadAsRead(recipientId, organizationId);
     }
 
     private Membership authorize(UUID organizationId, UUID recipientId) {

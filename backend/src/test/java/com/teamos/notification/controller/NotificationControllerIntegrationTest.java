@@ -708,6 +708,174 @@ class NotificationControllerIntegrationTest {
         ).getReadAt());
     }
 
+    @Test
+    void markAllReadUpdatesUnreadNotificationsAndReturnsExactCount() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        Notification first = persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.parse("2026-11-20T12:00:00Z"),
+                null
+        );
+        Notification second = persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_REASSIGNED,
+                Instant.parse("2026-11-21T12:00:00Z"),
+                null
+        );
+        Notification third = persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.parse("2026-11-22T12:00:00Z"),
+                null
+        );
+        entityManager.flush();
+        UUID firstId = first.getId();
+        UUID secondId = second.getId();
+        UUID thirdId = third.getId();
+
+        mockMvc.perform(patch(markAllReadPath(data.organization().getId()))
+                        .with(csrf())
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updatedCount").value(3));
+
+        mockMvc.perform(get(unreadCountPath(data.organization().getId()))
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(0));
+
+        assertNotNull(entityManager.find(Notification.class, firstId).getReadAt());
+        assertNotNull(entityManager.find(Notification.class, secondId).getReadAt());
+        assertNotNull(entityManager.find(Notification.class, thirdId).getReadAt());
+    }
+
+    @Test
+    void markAllReadPreservesReadTimestampsAndIsolatesRecipientAndOrganization()
+            throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        Instant originalReadAt = Instant.parse("2026-11-20T12:00:00Z");
+        Notification alreadyRead = persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.parse("2026-11-19T12:00:00Z"),
+                originalReadAt
+        );
+        Notification ownUnread = persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_REASSIGNED,
+                Instant.parse("2026-11-20T12:00:00Z"),
+                null
+        );
+        Notification anotherRecipientUnread = persistNotification(
+                data.otherUser(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.parse("2026-11-21T12:00:00Z"),
+                null
+        );
+        Organization otherOrganization = createOrganization(
+                "other-mark-all-" + UUID.randomUUID(),
+                OrganizationStatus.ACTIVE
+        );
+        entityManager.persist(otherOrganization);
+        entityManager.persist(createMembership(
+                data.user(),
+                otherOrganization,
+                MembershipRole.OWNER,
+                MembershipStatus.ACTIVE
+        ));
+        Task otherTask = createTask(otherOrganization, "Other organization task");
+        Notification anotherOrganizationUnread = persistNotification(
+                data.user(),
+                otherOrganization,
+                otherTask,
+                NotificationType.TASK_ASSIGNED,
+                Instant.parse("2026-11-22T12:00:00Z"),
+                null
+        );
+        entityManager.flush();
+        UUID alreadyReadId = alreadyRead.getId();
+        UUID ownUnreadId = ownUnread.getId();
+        UUID anotherRecipientId = anotherRecipientUnread.getId();
+        UUID anotherOrganizationId = anotherOrganizationUnread.getId();
+
+        mockMvc.perform(patch(markAllReadPath(data.organization().getId()))
+                        .with(csrf())
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updatedCount").value(1));
+
+        assertEquals(originalReadAt, entityManager.find(
+                Notification.class,
+                alreadyReadId
+        ).getReadAt());
+        assertNotNull(entityManager.find(Notification.class, ownUnreadId).getReadAt());
+        assertNull(entityManager.find(Notification.class, anotherRecipientId).getReadAt());
+        assertNull(entityManager.find(Notification.class, anotherOrganizationId).getReadAt());
+    }
+
+    @Test
+    void markAllReadReturnsZeroWhenThereAreNoUnreadNotifications() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.parse("2026-11-20T12:00:00Z"),
+                Instant.parse("2026-11-21T12:00:00Z")
+        );
+        entityManager.flush();
+
+        mockMvc.perform(patch(markAllReadPath(data.organization().getId()))
+                        .with(csrf())
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updatedCount").value(0));
+    }
+
+    @Test
+    void suspendedMembershipCannotMarkAllNotificationsRead() throws Exception {
+        TestData data = createTestData(MembershipStatus.SUSPENDED, OrganizationStatus.ACTIVE);
+
+        mockMvc.perform(patch(markAllReadPath(data.organization().getId()))
+                        .with(csrf())
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void missingMembershipCannotMarkAllNotificationsRead() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        User outsider = createUser("notification-mark-all-outsider-"
+                + UUID.randomUUID() + "@example.com");
+        entityManager.persist(outsider);
+        entityManager.flush();
+
+        mockMvc.perform(patch(markAllReadPath(data.organization().getId()))
+                        .with(csrf())
+                        .session(authenticatedSession(outsider.getId())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void markingAllNotificationsReadRequiresAuthentication() throws Exception {
+        mockMvc.perform(patch(markAllReadPath(UUID.randomUUID())).with(csrf()))
+                .andExpect(status().isUnauthorized());
+    }
+
     private TestData createTestData(
             MembershipStatus userMembershipStatus,
             OrganizationStatus organizationStatus
@@ -826,6 +994,10 @@ class NotificationControllerIntegrationTest {
 
     private static String unreadCountPath(UUID organizationId) {
         return basePath(organizationId) + "/unread-count";
+    }
+
+    private static String markAllReadPath(UUID organizationId) {
+        return basePath(organizationId) + "/read-all";
     }
 
     private static String notificationReadPath(UUID organizationId, UUID notificationId) {
