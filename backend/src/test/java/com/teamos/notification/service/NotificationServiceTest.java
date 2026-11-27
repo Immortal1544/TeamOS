@@ -1,12 +1,14 @@
 package com.teamos.notification.service;
 
 import com.teamos.common.exception.TenantResourceNotFoundException;
+import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.MembershipService;
 import com.teamos.notification.entity.Notification;
 import com.teamos.notification.entity.NotificationType;
 import com.teamos.notification.repository.NotificationRepository;
 import com.teamos.organization.entity.Organization;
 import com.teamos.project.entity.Project;
+import com.teamos.security.CurrentUserProvider;
 import com.teamos.task.entity.Task;
 import com.teamos.task.repository.TaskRepository;
 import com.teamos.user.entity.User;
@@ -43,6 +45,12 @@ class NotificationServiceTest {
 
     @Mock
     private TaskRepository taskRepository;
+
+    @Mock
+    private MembershipAuthorizationService authorizationService;
+
+    @Mock
+    private CurrentUserProvider currentUserProvider;
 
     @InjectMocks
     private NotificationService notificationService;

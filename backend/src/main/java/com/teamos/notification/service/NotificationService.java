@@ -1,23 +1,37 @@
 package com.teamos.notification.service;
 
 import com.teamos.common.exception.TenantResourceNotFoundException;
+import com.teamos.membership.entity.Membership;
+import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.MembershipService;
+import com.teamos.membership.service.OrganizationPermission;
+import com.teamos.notification.dto.NotificationPageResponse;
+import com.teamos.notification.dto.NotificationResponse;
 import com.teamos.notification.entity.Notification;
 import com.teamos.notification.entity.NotificationType;
+import com.teamos.notification.exception.InvalidNotificationPaginationException;
 import com.teamos.notification.repository.NotificationRepository;
 import com.teamos.organization.entity.Organization;
+import com.teamos.security.CurrentUserProvider;
 import com.teamos.task.entity.Task;
 import com.teamos.task.repository.TaskRepository;
 import com.teamos.user.entity.User;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class NotificationService {
+
+    public static final int DEFAULT_PAGE_SIZE = 20;
+    public static final int MAX_PAGE_SIZE = 100;
 
     private static final Set<NotificationType> SUPPORTED_TYPES = Set.of(
             NotificationType.TASK_ASSIGNED,
@@ -27,15 +41,65 @@ public class NotificationService {
     private final NotificationRepository notificationRepository;
     private final MembershipService membershipService;
     private final TaskRepository taskRepository;
+    private final MembershipAuthorizationService authorizationService;
+    private final CurrentUserProvider currentUserProvider;
 
     public NotificationService(
             NotificationRepository notificationRepository,
             MembershipService membershipService,
-            TaskRepository taskRepository
+            TaskRepository taskRepository,
+            MembershipAuthorizationService authorizationService,
+            CurrentUserProvider currentUserProvider
     ) {
         this.notificationRepository = notificationRepository;
         this.membershipService = membershipService;
         this.taskRepository = taskRepository;
+        this.authorizationService = authorizationService;
+        this.currentUserProvider = currentUserProvider;
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationPageResponse findCurrentUserNotifications(
+            UUID organizationId,
+            int page,
+            int size
+    ) {
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
+            throw new InvalidNotificationPaginationException();
+        }
+
+        Membership membership = authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        );
+        UUID recipientId = Objects.requireNonNull(
+                currentUserProvider.getCurrentUserId(),
+                "Authenticated user ID must not be null"
+        );
+        if (!recipientId.equals(membership.getUser().getId())) {
+            throw new IllegalStateException(
+                    "Authenticated actor does not match authorized membership"
+            );
+        }
+
+        Page<Notification> notifications = notificationRepository
+                .findAllByRecipient_IdAndOrganization_IdOrderByCreatedAtDescIdDesc(
+                        recipientId,
+                        organizationId,
+                        PageRequest.of(page, size)
+                );
+        List<NotificationResponse> items = notifications.getContent().stream()
+                .map(NotificationService::toResponse)
+                .toList();
+        return new NotificationPageResponse(
+                items,
+                notifications.getNumber(),
+                notifications.getSize(),
+                notifications.getTotalElements(),
+                notifications.getTotalPages(),
+                notifications.hasNext(),
+                notifications.hasPrevious()
+        );
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -71,5 +135,16 @@ public class NotificationService {
                 task,
                 notificationType
         ));
+    }
+
+    private static NotificationResponse toResponse(Notification notification) {
+        return new NotificationResponse(
+                notification.getId(),
+                notification.getOrganizationId(),
+                notification.getTaskId(),
+                notification.getNotificationType(),
+                notification.getCreatedAt(),
+                notification.getReadAt()
+        );
     }
 }

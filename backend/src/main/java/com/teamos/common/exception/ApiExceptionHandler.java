@@ -1,6 +1,7 @@
 package com.teamos.common.exception;
 
 import com.teamos.activity.exception.InvalidActivityPaginationException;
+import com.teamos.notification.exception.InvalidNotificationPaginationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +28,11 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(InvalidActivityPaginationException.class)
     public ResponseEntity<ProblemDetail> handleInvalidActivityPagination() {
+        return problem(HttpStatus.BAD_REQUEST, "Invalid pagination parameters");
+    }
+
+    @ExceptionHandler(InvalidNotificationPaginationException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidNotificationPagination() {
         return problem(HttpStatus.BAD_REQUEST, "Invalid pagination parameters");
     }
 
