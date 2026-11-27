@@ -1,5 +1,6 @@
 package com.teamos.common.exception;
 
+import com.teamos.activity.exception.InvalidActivityPaginationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +23,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(TenantResourceNotFoundException.class)
     public ResponseEntity<ProblemDetail> handleTenantResourceNotFound() {
         return problem(HttpStatus.NOT_FOUND, "Resource not found");
+    }
+
+    @ExceptionHandler(InvalidActivityPaginationException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidActivityPagination() {
+        return problem(HttpStatus.BAD_REQUEST, "Invalid pagination parameters");
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

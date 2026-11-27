@@ -1,5 +1,7 @@
 package com.teamos.architecture;
 
+import com.teamos.activity.repository.ActivityEventRepository;
+import com.teamos.activity.service.ActivityService;
 import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.organization.repository.OrganizationRepository;
 import com.teamos.organization.service.OrganizationService;
@@ -40,6 +42,11 @@ class ResourceControllerArchitectureTest {
             .importPackages("com.teamos");
 
     private static final List<ResourceModule> RESOURCE_MODULES = List.of(
+            new ResourceModule(
+                    "com.teamos.activity",
+                    ActivityService.class,
+                    ActivityEventRepository.class
+            ),
             new ResourceModule(
                     "com.teamos.organization",
                     OrganizationService.class,
