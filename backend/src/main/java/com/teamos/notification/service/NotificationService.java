@@ -1,0 +1,75 @@
+package com.teamos.notification.service;
+
+import com.teamos.common.exception.TenantResourceNotFoundException;
+import com.teamos.membership.service.MembershipService;
+import com.teamos.notification.entity.Notification;
+import com.teamos.notification.entity.NotificationType;
+import com.teamos.notification.repository.NotificationRepository;
+import com.teamos.organization.entity.Organization;
+import com.teamos.task.entity.Task;
+import com.teamos.task.repository.TaskRepository;
+import com.teamos.user.entity.User;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Set;
+import java.util.UUID;
+
+@Service
+public class NotificationService {
+
+    private static final Set<NotificationType> SUPPORTED_TYPES = Set.of(
+            NotificationType.TASK_ASSIGNED,
+            NotificationType.TASK_REASSIGNED
+    );
+
+    private final NotificationRepository notificationRepository;
+    private final MembershipService membershipService;
+    private final TaskRepository taskRepository;
+
+    public NotificationService(
+            NotificationRepository notificationRepository,
+            MembershipService membershipService,
+            TaskRepository taskRepository
+    ) {
+        this.notificationRepository = notificationRepository;
+        this.membershipService = membershipService;
+        this.taskRepository = taskRepository;
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void createNotification(
+            UUID organizationId,
+            UUID taskId,
+            UUID recipientUserId,
+            NotificationType notificationType
+    ) {
+        if (organizationId == null || taskId == null || recipientUserId == null) {
+            throw new IllegalArgumentException(
+                    "Organization, task and recipient IDs are required"
+            );
+        }
+        if (notificationType == null || !SUPPORTED_TYPES.contains(notificationType)) {
+            throw new IllegalArgumentException("Notification type is not supported");
+        }
+
+        User recipient = membershipService.requireActiveMembershipForUser(
+                recipientUserId,
+                organizationId
+        );
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(TenantResourceNotFoundException::new);
+        Organization taskOrganization = task.getProject().getWorkspace().getOrganization();
+        if (!organizationId.equals(taskOrganization.getId())) {
+            throw new TenantResourceNotFoundException();
+        }
+
+        notificationRepository.save(Notification.create(
+                recipient,
+                taskOrganization,
+                task,
+                notificationType
+        ));
+    }
+}

@@ -8,8 +8,11 @@ import com.teamos.common.exception.TenantResourceNotFoundException;
 import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.MembershipService;
 import com.teamos.membership.service.OrganizationPermission;
+import com.teamos.notification.entity.NotificationType;
+import com.teamos.notification.service.NotificationService;
 import com.teamos.project.entity.Project;
 import com.teamos.project.repository.ProjectRepository;
+import com.teamos.security.CurrentUserProvider;
 import com.teamos.task.entity.Task;
 import com.teamos.task.entity.TaskPriority;
 import com.teamos.task.entity.TaskStatus;
@@ -63,6 +66,12 @@ class TaskServiceTest {
     @Mock
     private ActivityService activityService;
 
+    @Mock
+    private NotificationService notificationService;
+
+    @Mock
+    private CurrentUserProvider currentUserProvider;
+
     @InjectMocks
     private TaskService taskService;
 
@@ -72,6 +81,7 @@ class TaskServiceTest {
         UUID workspaceId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
         UUID assigneeId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
         Project project = org.mockito.Mockito.mock(Project.class);
         User assignee = org.mockito.Mockito.mock(User.class);
         when(projectRepository.findByIdAndWorkspaceIdAndWorkspaceOrganizationId(
@@ -85,6 +95,7 @@ class TaskServiceTest {
         UUID taskId = UUID.randomUUID();
         when(savedTask.getId()).thenReturn(taskId);
         when(assignee.getId()).thenReturn(assigneeId);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(actorId);
         when(taskRepository.saveAndFlush(any(Task.class))).thenReturn(savedTask);
 
         Task result = taskService.create(
@@ -126,6 +137,13 @@ class TaskServiceTest {
                 Map.of("newAssigneeId", assigneeId.toString()),
                 verifyEvent(organizationId, ActivityEventType.TASK_ASSIGNED, taskId).values()
         );
+        verify(notificationService).createNotification(
+                organizationId,
+                taskId,
+                assigneeId,
+                NotificationType.TASK_ASSIGNED
+        );
+        verifyNoMoreInteractions(notificationService);
         verifyNoMoreInteractions(activityService);
     }
 
@@ -165,6 +183,7 @@ class TaskServiceTest {
                 taskId,
                 null
         );
+        verifyNoInteractions(notificationService);
         verifyNoMoreInteractions(activityService);
     }
 
@@ -214,6 +233,99 @@ class TaskServiceTest {
                 null
         );
         verifyNoMoreInteractions(activityService);
+    }
+
+    @Test
+    void createSuppressesNotificationWhenActorIsTheAssignee() {
+        UUID organizationId = UUID.randomUUID();
+        UUID workspaceId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        Project project = org.mockito.Mockito.mock(Project.class);
+        User assignee = org.mockito.Mockito.mock(User.class);
+        Task savedTask = org.mockito.Mockito.mock(Task.class);
+        when(projectRepository.findByIdAndWorkspaceIdAndWorkspaceOrganizationId(
+                projectId,
+                workspaceId,
+                organizationId
+        )).thenReturn(Optional.of(project));
+        when(membershipService.requireActiveMembershipForUser(actorId, organizationId))
+                .thenReturn(assignee);
+        when(assignee.getId()).thenReturn(actorId);
+        when(savedTask.getId()).thenReturn(taskId);
+        when(taskRepository.saveAndFlush(any(Task.class))).thenReturn(savedTask);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(actorId);
+
+        taskService.create(
+                organizationId,
+                workspaceId,
+                projectId,
+                "Task",
+                null,
+                TaskPriority.MEDIUM,
+                null,
+                0,
+                actorId
+        );
+
+        assertEquals(
+                Map.of("newAssigneeId", actorId.toString()),
+                verifyEvent(organizationId, ActivityEventType.TASK_ASSIGNED, taskId).values()
+        );
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void notificationFailurePropagatesFromTaskCreation() {
+        UUID organizationId = UUID.randomUUID();
+        UUID workspaceId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID assigneeId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        Project project = org.mockito.Mockito.mock(Project.class);
+        User assignee = org.mockito.Mockito.mock(User.class);
+        Task savedTask = org.mockito.Mockito.mock(Task.class);
+        when(projectRepository.findByIdAndWorkspaceIdAndWorkspaceOrganizationId(
+                projectId,
+                workspaceId,
+                organizationId
+        )).thenReturn(Optional.of(project));
+        when(membershipService.requireActiveMembershipForUser(assigneeId, organizationId))
+                .thenReturn(assignee);
+        when(assignee.getId()).thenReturn(assigneeId);
+        when(savedTask.getId()).thenReturn(taskId);
+        when(taskRepository.saveAndFlush(any(Task.class))).thenReturn(savedTask);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(actorId);
+        org.mockito.Mockito.doThrow(new IllegalStateException("Notification write failed"))
+                .when(notificationService)
+                .createNotification(
+                        organizationId,
+                        taskId,
+                        assigneeId,
+                        NotificationType.TASK_ASSIGNED
+                );
+
+        assertThrows(IllegalStateException.class, () -> taskService.create(
+                organizationId,
+                workspaceId,
+                projectId,
+                "Task",
+                null,
+                TaskPriority.MEDIUM,
+                null,
+                0,
+                assigneeId
+        ));
+
+        verify(taskRepository).saveAndFlush(any(Task.class));
+        verify(notificationService).createNotification(
+                organizationId,
+                taskId,
+                assigneeId,
+                NotificationType.TASK_ASSIGNED
+        );
     }
 
     @Test
@@ -532,6 +644,7 @@ class TaskServiceTest {
         UUID projectId = UUID.randomUUID();
         UUID taskId = UUID.randomUUID();
         UUID assigneeId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
         Project project = org.mockito.Mockito.mock(Project.class);
         Task task = org.mockito.Mockito.mock(Task.class);
         User assignee = org.mockito.Mockito.mock(User.class);
@@ -550,6 +663,7 @@ class TaskServiceTest {
         when(assignee.getId()).thenReturn(assigneeId);
         when(membershipService.requireActiveMembershipForUser(assigneeId, organizationId))
                 .thenReturn(assignee);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(actorId);
 
         taskService.update(
                 organizationId,
@@ -567,7 +681,69 @@ class TaskServiceTest {
                 Map.of("newAssigneeId", assigneeId.toString()),
                 verifyEvent(organizationId, ActivityEventType.TASK_ASSIGNED, taskId).values()
         );
+        verify(notificationService).createNotification(
+                organizationId,
+                taskId,
+                assigneeId,
+                NotificationType.TASK_ASSIGNED
+        );
+        verifyNoMoreInteractions(notificationService);
         verifyNoMoreInteractions(activityService);
+    }
+
+    @Test
+    void notificationFailurePropagatesFromTaskUpdate() {
+        UUID organizationId = UUID.randomUUID();
+        UUID workspaceId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID assigneeId = UUID.randomUUID();
+        Project project = org.mockito.Mockito.mock(Project.class);
+        Task task = org.mockito.Mockito.mock(Task.class);
+        User assignee = org.mockito.Mockito.mock(User.class);
+        stubScopedTask(organizationId, workspaceId, projectId, taskId, project, task);
+        stubTaskState(
+                task,
+                "Existing title",
+                "Existing description",
+                TaskStatus.TODO,
+                TaskPriority.MEDIUM,
+                null,
+                0,
+                null
+        );
+        when(task.getId()).thenReturn(taskId);
+        when(assignee.getId()).thenReturn(assigneeId);
+        when(membershipService.requireActiveMembershipForUser(assigneeId, organizationId))
+                .thenReturn(assignee);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(UUID.randomUUID());
+        org.mockito.Mockito.doThrow(new IllegalStateException("Notification write failed"))
+                .when(notificationService)
+                .createNotification(
+                        organizationId,
+                        taskId,
+                        assigneeId,
+                        NotificationType.TASK_ASSIGNED
+                );
+
+        assertThrows(IllegalStateException.class, () -> taskService.update(
+                organizationId,
+                workspaceId,
+                projectId,
+                taskId,
+                new TaskUpdateCommand(
+                        false, null, false, null, false, null,
+                        false, null, false, null, false, null, true, assigneeId
+                )
+        ));
+
+        verify(task).assignTo(assignee);
+        verify(notificationService).createNotification(
+                organizationId,
+                taskId,
+                assigneeId,
+                NotificationType.TASK_ASSIGNED
+        );
     }
 
     @Test
@@ -578,6 +754,7 @@ class TaskServiceTest {
         UUID taskId = UUID.randomUUID();
         UUID oldAssigneeId = UUID.randomUUID();
         UUID newAssigneeId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
         Project project = org.mockito.Mockito.mock(Project.class);
         Task task = org.mockito.Mockito.mock(Task.class);
         User oldAssignee = org.mockito.Mockito.mock(User.class);
@@ -598,6 +775,7 @@ class TaskServiceTest {
         when(newAssignee.getId()).thenReturn(newAssigneeId);
         when(membershipService.requireActiveMembershipForUser(newAssigneeId, organizationId))
                 .thenReturn(newAssignee);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(actorId);
 
         taskService.update(
                 organizationId,
@@ -618,7 +796,110 @@ class TaskServiceTest {
                 ),
                 verifyEvent(organizationId, ActivityEventType.TASK_REASSIGNED, taskId).values()
         );
+        verify(notificationService).createNotification(
+                organizationId,
+                taskId,
+                newAssigneeId,
+                NotificationType.TASK_REASSIGNED
+        );
+        verifyNoMoreInteractions(notificationService);
         verifyNoMoreInteractions(activityService);
+    }
+
+    @Test
+    void assigningTaskToCurrentActorDoesNotCreateNotification() {
+        UUID organizationId = UUID.randomUUID();
+        UUID workspaceId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        Project project = org.mockito.Mockito.mock(Project.class);
+        Task task = org.mockito.Mockito.mock(Task.class);
+        User assignee = org.mockito.Mockito.mock(User.class);
+        stubScopedTask(organizationId, workspaceId, projectId, taskId, project, task);
+        stubTaskState(
+                task,
+                "Existing title",
+                "Existing description",
+                TaskStatus.TODO,
+                TaskPriority.MEDIUM,
+                null,
+                0,
+                null
+        );
+        when(task.getId()).thenReturn(taskId);
+        when(assignee.getId()).thenReturn(actorId);
+        when(membershipService.requireActiveMembershipForUser(actorId, organizationId))
+                .thenReturn(assignee);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(actorId);
+
+        taskService.update(
+                organizationId,
+                workspaceId,
+                projectId,
+                taskId,
+                new TaskUpdateCommand(
+                        false, null, false, null, false, null,
+                        false, null, false, null, false, null, true, actorId
+                )
+        );
+
+        assertEquals(
+                Map.of("newAssigneeId", actorId.toString()),
+                verifyEvent(organizationId, ActivityEventType.TASK_ASSIGNED, taskId).values()
+        );
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void reassigningTaskToCurrentActorDoesNotCreateNotification() {
+        UUID organizationId = UUID.randomUUID();
+        UUID workspaceId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID oldAssigneeId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        Project project = org.mockito.Mockito.mock(Project.class);
+        Task task = org.mockito.Mockito.mock(Task.class);
+        User oldAssignee = org.mockito.Mockito.mock(User.class);
+        User newAssignee = org.mockito.Mockito.mock(User.class);
+        stubScopedTask(organizationId, workspaceId, projectId, taskId, project, task);
+        stubTaskState(
+                task,
+                "Existing title",
+                "Existing description",
+                TaskStatus.TODO,
+                TaskPriority.MEDIUM,
+                null,
+                0,
+                oldAssignee
+        );
+        when(task.getId()).thenReturn(taskId);
+        when(oldAssignee.getId()).thenReturn(oldAssigneeId);
+        when(newAssignee.getId()).thenReturn(actorId);
+        when(membershipService.requireActiveMembershipForUser(actorId, organizationId))
+                .thenReturn(newAssignee);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(actorId);
+
+        taskService.update(
+                organizationId,
+                workspaceId,
+                projectId,
+                taskId,
+                new TaskUpdateCommand(
+                        false, null, false, null, false, null,
+                        false, null, false, null, false, null, true, actorId
+                )
+        );
+
+        assertEquals(
+                Map.of(
+                        "oldAssigneeId", oldAssigneeId.toString(),
+                        "newAssigneeId", actorId.toString()
+                ),
+                verifyEvent(organizationId, ActivityEventType.TASK_REASSIGNED, taskId).values()
+        );
+        verifyNoInteractions(notificationService);
     }
 
     @Test
@@ -661,6 +942,7 @@ class TaskServiceTest {
                 Map.of("oldAssigneeId", oldAssigneeId.toString()),
                 verifyEvent(organizationId, ActivityEventType.TASK_UNASSIGNED, taskId).values()
         );
+        verifyNoInteractions(notificationService);
         verifyNoMoreInteractions(activityService);
     }
 
@@ -689,6 +971,7 @@ class TaskServiceTest {
         when(assignee.getId()).thenReturn(newAssigneeId);
         when(membershipService.requireActiveMembershipForUser(newAssigneeId, organizationId))
                 .thenReturn(assignee);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(UUID.randomUUID());
 
         taskService.update(
                 organizationId,
@@ -742,6 +1025,13 @@ class TaskServiceTest {
                 Map.of("newAssigneeId", newAssigneeId.toString()),
                 assignmentMetadata.getValue().values()
         );
+        verify(notificationService).createNotification(
+                organizationId,
+                taskId,
+                newAssigneeId,
+                NotificationType.TASK_ASSIGNED
+        );
+        verifyNoMoreInteractions(notificationService);
     }
 
     @Test
@@ -826,6 +1116,7 @@ class TaskServiceTest {
         );
 
         verifyNoInteractions(activityService);
+        verifyNoInteractions(notificationService);
     }
 
     @Test

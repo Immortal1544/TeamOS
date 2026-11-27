@@ -8,8 +8,11 @@ import com.teamos.common.exception.TenantResourceNotFoundException;
 import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.MembershipService;
 import com.teamos.membership.service.OrganizationPermission;
+import com.teamos.notification.entity.NotificationType;
+import com.teamos.notification.service.NotificationService;
 import com.teamos.project.entity.Project;
 import com.teamos.project.repository.ProjectRepository;
+import com.teamos.security.CurrentUserProvider;
 import com.teamos.task.entity.Task;
 import com.teamos.task.entity.TaskPriority;
 import com.teamos.task.entity.TaskStatus;
@@ -39,19 +42,25 @@ public class TaskService {
     private final MembershipAuthorizationService authorizationService;
     private final MembershipService membershipService;
     private final ActivityService activityService;
+    private final NotificationService notificationService;
+    private final CurrentUserProvider currentUserProvider;
 
     public TaskService(
             TaskRepository taskRepository,
             ProjectRepository projectRepository,
             MembershipAuthorizationService authorizationService,
             MembershipService membershipService,
-            ActivityService activityService
+            ActivityService activityService,
+            NotificationService notificationService,
+            CurrentUserProvider currentUserProvider
     ) {
         this.taskRepository = taskRepository;
         this.projectRepository = projectRepository;
         this.authorizationService = authorizationService;
         this.membershipService = membershipService;
         this.activityService = activityService;
+        this.notificationService = notificationService;
+        this.currentUserProvider = currentUserProvider;
     }
 
     @Transactional(readOnly = true)
@@ -120,6 +129,12 @@ public class TaskService {
                     ActivityResourceType.TASK,
                     task.getId(),
                     ActivityMetadata.assigned(assignee.getId())
+            );
+            notifyAssignee(
+                    organizationId,
+                    task.getId(),
+                    assignee.getId(),
+                    NotificationType.TASK_ASSIGNED
             );
         }
         return task;
@@ -237,8 +252,34 @@ public class TaskService {
                     task.getId(),
                     assignmentMetadata
             );
+            if (newAssigneeId != null) {
+                notifyAssignee(
+                        organizationId,
+                        task.getId(),
+                        newAssigneeId,
+                        oldAssigneeId == null
+                                ? NotificationType.TASK_ASSIGNED
+                                : NotificationType.TASK_REASSIGNED
+                );
+            }
         }
         return task;
+    }
+
+    private void notifyAssignee(
+            UUID organizationId,
+            UUID taskId,
+            UUID recipientUserId,
+            NotificationType notificationType
+    ) {
+        if (!recipientUserId.equals(currentUserProvider.getCurrentUserId())) {
+            notificationService.createNotification(
+                    organizationId,
+                    taskId,
+                    recipientUserId,
+                    notificationType
+            );
+        }
     }
 
     private Project requireProject(UUID organizationId, UUID workspaceId, UUID projectId) {
