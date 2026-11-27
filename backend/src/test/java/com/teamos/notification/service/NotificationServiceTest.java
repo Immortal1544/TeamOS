@@ -5,6 +5,7 @@ import com.teamos.membership.entity.Membership;
 import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.MembershipService;
 import com.teamos.membership.service.OrganizationPermission;
+import com.teamos.notification.dto.NotificationResponse;
 import com.teamos.notification.dto.NotificationUnreadCountResponse;
 import com.teamos.notification.entity.Notification;
 import com.teamos.notification.entity.NotificationType;
@@ -24,11 +25,14 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -257,6 +261,170 @@ class NotificationServiceTest {
 
         verify(notificationRepository, never())
                 .countByRecipient_IdAndOrganization_IdAndReadAtIsNull(any(), any());
+    }
+
+    @Test
+    void markingNotificationAsReadRequiresOrganizationPermission() {
+        UUID organizationId = UUID.randomUUID();
+        when(authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        )).thenThrow(new AccessDeniedException("Access denied"));
+
+        assertThrows(AccessDeniedException.class, () ->
+                notificationService.markCurrentUserNotificationAsRead(
+                        organizationId,
+                        UUID.randomUUID()
+                )
+        );
+
+        verify(notificationRepository, never())
+                .findByIdAndRecipient_IdAndOrganization_Id(any(), any(), any());
+    }
+
+    @Test
+    void markingNotificationAsReadRejectsAuthenticatedUserMismatchBeforeQuerying() {
+        UUID organizationId = UUID.randomUUID();
+        UUID notificationId = UUID.randomUUID();
+        UUID authenticatedUserId = UUID.randomUUID();
+        Membership membership = mock(Membership.class);
+        User authorizedUser = mock(User.class);
+        when(authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        )).thenReturn(membership);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(authenticatedUserId);
+        when(membership.getUser()).thenReturn(authorizedUser);
+        when(authorizedUser.getId()).thenReturn(UUID.randomUUID());
+
+        assertThrows(IllegalStateException.class, () ->
+                notificationService.markCurrentUserNotificationAsRead(
+                        organizationId,
+                        notificationId
+                )
+        );
+
+        verify(notificationRepository, never())
+                .findByIdAndRecipient_IdAndOrganization_Id(any(), any(), any());
+    }
+
+    @Test
+    void markingUnreadNotificationUsesAllIdsAndReturnsItsResponse() {
+        UUID organizationId = UUID.randomUUID();
+        UUID recipientId = UUID.randomUUID();
+        UUID notificationId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        Instant createdAt = Instant.parse("2026-11-20T12:00:00Z");
+        authorize(organizationId, recipientId);
+        Notification notification = stubNotification(
+                notificationId,
+                organizationId,
+                taskId,
+                createdAt,
+                null
+        );
+        when(notificationRepository.findByIdAndRecipient_IdAndOrganization_Id(
+                notificationId,
+                recipientId,
+                organizationId
+        )).thenReturn(Optional.of(notification));
+
+        NotificationResponse response = notificationService.markCurrentUserNotificationAsRead(
+                organizationId,
+                notificationId
+        );
+
+        verify(notificationRepository).findByIdAndRecipient_IdAndOrganization_Id(
+                notificationId,
+                recipientId,
+                organizationId
+        );
+        verify(notification).markAsRead();
+        assertEquals(notificationId, response.id());
+        assertEquals(organizationId, response.organizationId());
+        assertEquals(taskId, response.taskId());
+        assertEquals(NotificationType.TASK_ASSIGNED, response.notificationType());
+        assertEquals(createdAt, response.createdAt());
+        assertNull(response.readAt());
+    }
+
+    @Test
+    void markingAlreadyReadNotificationPreservesItsOriginalTimestamp() {
+        UUID organizationId = UUID.randomUUID();
+        UUID recipientId = UUID.randomUUID();
+        UUID notificationId = UUID.randomUUID();
+        Instant originalReadAt = Instant.parse("2026-11-20T12:00:00Z");
+        authorize(organizationId, recipientId);
+        Notification notification = stubNotification(
+                notificationId,
+                organizationId,
+                UUID.randomUUID(),
+                Instant.parse("2026-11-19T12:00:00Z"),
+                originalReadAt
+        );
+        when(notificationRepository.findByIdAndRecipient_IdAndOrganization_Id(
+                notificationId,
+                recipientId,
+                organizationId
+        )).thenReturn(Optional.of(notification));
+
+        NotificationResponse response = notificationService.markCurrentUserNotificationAsRead(
+                organizationId,
+                notificationId
+        );
+
+        verify(notification, never()).markAsRead();
+        assertEquals(originalReadAt, response.readAt());
+    }
+
+    @Test
+    void markingMissingScopedNotificationThrowsNotFound() {
+        UUID organizationId = UUID.randomUUID();
+        UUID recipientId = UUID.randomUUID();
+        UUID notificationId = UUID.randomUUID();
+        authorize(organizationId, recipientId);
+        when(notificationRepository.findByIdAndRecipient_IdAndOrganization_Id(
+                notificationId,
+                recipientId,
+                organizationId
+        )).thenReturn(Optional.empty());
+
+        assertThrows(TenantResourceNotFoundException.class, () ->
+                notificationService.markCurrentUserNotificationAsRead(
+                        organizationId,
+                        notificationId
+                )
+        );
+    }
+
+    private Membership authorize(UUID organizationId, UUID recipientId) {
+        Membership membership = mock(Membership.class);
+        User authorizedUser = mock(User.class);
+        when(authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        )).thenReturn(membership);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(recipientId);
+        when(membership.getUser()).thenReturn(authorizedUser);
+        when(authorizedUser.getId()).thenReturn(recipientId);
+        return membership;
+    }
+
+    private Notification stubNotification(
+            UUID notificationId,
+            UUID organizationId,
+            UUID taskId,
+            Instant createdAt,
+            Instant readAt
+    ) {
+        Notification notification = mock(Notification.class);
+        when(notification.getId()).thenReturn(notificationId);
+        when(notification.getOrganizationId()).thenReturn(organizationId);
+        when(notification.getTaskId()).thenReturn(taskId);
+        when(notification.getNotificationType()).thenReturn(NotificationType.TASK_ASSIGNED);
+        when(notification.getCreatedAt()).thenReturn(createdAt);
+        when(notification.getReadAt()).thenReturn(readAt);
+        return notification;
     }
 
     private Task stubTaskInOrganization(UUID taskId, UUID organizationId) {

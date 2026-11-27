@@ -37,10 +37,15 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -514,6 +519,195 @@ class NotificationControllerIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void recipientMarksNotificationReadAndUnreadCountDecreases() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        Notification notification = persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.parse("2026-11-20T12:00:00Z"),
+                null
+        );
+        entityManager.flush();
+        MockHttpSession session = authenticatedSession(data.user().getId());
+        String path = notificationReadPath(data.organization().getId(), notification.getId());
+
+        mockMvc.perform(get(unreadCountPath(data.organization().getId())).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(1));
+
+        mockMvc.perform(patch(path).with(csrf()).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(notification.getId().toString()))
+                .andExpect(jsonPath("$.organizationId")
+                        .value(data.organization().getId().toString()))
+                .andExpect(jsonPath("$.taskId").value(data.task().getId().toString()))
+                .andExpect(jsonPath("$.notificationType").value("TASK_ASSIGNED"))
+                .andExpect(jsonPath("$.createdAt").value("2026-11-20T12:00:00Z"))
+                .andExpect(jsonPath("$.readAt").isNotEmpty());
+
+        mockMvc.perform(get(unreadCountPath(data.organization().getId())).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(0));
+
+        entityManager.flush();
+        entityManager.clear();
+        Notification persistedNotification = entityManager.find(
+                Notification.class,
+                notification.getId()
+        );
+        assertNotNull(persistedNotification.getReadAt());
+    }
+
+    @Test
+    void cannotMarkAnotherUsersNotificationRead() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        Notification notification = persistNotification(
+                data.otherUser(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.now(),
+                null
+        );
+        entityManager.flush();
+
+        mockMvc.perform(patch(notificationReadPath(
+                        data.organization().getId(),
+                        notification.getId()
+                )).with(csrf()).session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isNotFound());
+
+        entityManager.flush();
+        entityManager.clear();
+        assertNull(entityManager.find(Notification.class, notification.getId()).getReadAt());
+    }
+
+    @Test
+    void cannotMarkNotificationFromAnotherOrganizationRead() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        Organization otherOrganization = createOrganization(
+                "other-read-notification-" + UUID.randomUUID(),
+                OrganizationStatus.ACTIVE
+        );
+        entityManager.persist(otherOrganization);
+        entityManager.persist(createMembership(
+                data.user(),
+                otherOrganization,
+                MembershipRole.OWNER,
+                MembershipStatus.ACTIVE
+        ));
+        Task otherTask = createTask(otherOrganization, "Other organization task");
+        Notification notification = persistNotification(
+                data.user(),
+                otherOrganization,
+                otherTask,
+                NotificationType.TASK_ASSIGNED,
+                Instant.now(),
+                null
+        );
+        entityManager.flush();
+
+        mockMvc.perform(patch(notificationReadPath(
+                        data.organization().getId(),
+                        notification.getId()
+                )).with(csrf()).session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isNotFound());
+
+        entityManager.flush();
+        entityManager.clear();
+        assertNull(entityManager.find(Notification.class, notification.getId()).getReadAt());
+    }
+
+    @Test
+    void suspendedMembershipCannotMarkNotificationRead() throws Exception {
+        TestData data = createTestData(MembershipStatus.SUSPENDED, OrganizationStatus.ACTIVE);
+        Notification notification = persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.now(),
+                null
+        );
+        entityManager.flush();
+
+        mockMvc.perform(patch(notificationReadPath(
+                        data.organization().getId(),
+                        notification.getId()
+                )).with(csrf()).session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void missingMembershipCannotMarkNotificationRead() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        User outsider = createUser("notification-read-outsider-"
+                + UUID.randomUUID() + "@example.com");
+        entityManager.persist(outsider);
+        Notification notification = persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.now(),
+                null
+        );
+        entityManager.flush();
+
+        mockMvc.perform(patch(notificationReadPath(
+                        data.organization().getId(),
+                        notification.getId()
+                )).with(csrf()).session(authenticatedSession(outsider.getId())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void markingNotificationReadRequiresAuthentication() throws Exception {
+        mockMvc.perform(patch(notificationReadPath(UUID.randomUUID(), UUID.randomUUID()))
+                        .with(csrf()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void repeatedMarkAsReadRequestsPreserveOriginalTimestamp() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        Notification notification = persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_REASSIGNED,
+                Instant.parse("2026-11-20T12:00:00Z"),
+                null
+        );
+        entityManager.flush();
+        MockHttpSession session = authenticatedSession(data.user().getId());
+        String path = notificationReadPath(data.organization().getId(), notification.getId());
+
+        mockMvc.perform(patch(path).with(csrf()).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.readAt").isNotEmpty());
+        entityManager.flush();
+        entityManager.clear();
+        Instant originalReadAt = entityManager.find(
+                Notification.class,
+                notification.getId()
+        ).getReadAt();
+        assertNotNull(originalReadAt);
+
+        mockMvc.perform(patch(path).with(csrf()).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.readAt").value(originalReadAt.toString()));
+        entityManager.flush();
+        entityManager.clear();
+        assertEquals(originalReadAt, entityManager.find(
+                Notification.class,
+                notification.getId()
+        ).getReadAt());
+    }
+
     private TestData createTestData(
             MembershipStatus userMembershipStatus,
             OrganizationStatus organizationStatus
@@ -632,6 +826,10 @@ class NotificationControllerIntegrationTest {
 
     private static String unreadCountPath(UUID organizationId) {
         return basePath(organizationId) + "/unread-count";
+    }
+
+    private static String notificationReadPath(UUID organizationId, UUID notificationId) {
+        return basePath(organizationId) + "/" + notificationId + "/read";
     }
 
     private record TestData(

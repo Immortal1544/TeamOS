@@ -129,6 +129,38 @@ public class NotificationService {
         );
     }
 
+    @Transactional
+    public NotificationResponse markCurrentUserNotificationAsRead(
+            UUID organizationId,
+            UUID notificationId
+    ) {
+        Membership membership = authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        );
+        UUID recipientId = Objects.requireNonNull(
+                currentUserProvider.getCurrentUserId(),
+                "Authenticated user ID must not be null"
+        );
+        if (!recipientId.equals(membership.getUser().getId())) {
+            throw new IllegalStateException(
+                    "Authenticated actor does not match authorized membership"
+            );
+        }
+
+        Notification notification = notificationRepository
+                .findByIdAndRecipient_IdAndOrganization_Id(
+                        notificationId,
+                        recipientId,
+                        organizationId
+                )
+                .orElseThrow(TenantResourceNotFoundException::new);
+        if (notification.getReadAt() == null) {
+            notification.markAsRead();
+        }
+        return toResponse(notification);
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void createNotification(
             UUID organizationId,

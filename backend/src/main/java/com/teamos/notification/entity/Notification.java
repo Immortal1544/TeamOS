@@ -105,6 +105,12 @@ public class Notification {
         return readAt;
     }
 
+    public void markAsRead() {
+        if (readAt == null) {
+            readAt = Instant.now();
+        }
+    }
+
     @PrePersist
     protected void onCreate() {
         if (createdAt == null) {
