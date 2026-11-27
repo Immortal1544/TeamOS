@@ -1,5 +1,9 @@
 package com.teamos.workspace.service;
 
+import com.teamos.activity.entity.ActivityEventType;
+import com.teamos.activity.entity.ActivityMetadata;
+import com.teamos.activity.entity.ActivityResourceType;
+import com.teamos.activity.service.ActivityService;
 import com.teamos.common.exception.TenantResourceNotFoundException;
 import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.OrganizationPermission;
@@ -13,6 +17,7 @@ import org.springframework.validation.annotation.Validated;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -21,13 +26,16 @@ public class WorkspaceService {
 
     private final WorkspaceRepository workspaceRepository;
     private final MembershipAuthorizationService authorizationService;
+    private final ActivityService activityService;
 
     public WorkspaceService(
             WorkspaceRepository workspaceRepository,
-            MembershipAuthorizationService authorizationService
+            MembershipAuthorizationService authorizationService,
+            ActivityService activityService
     ) {
         this.workspaceRepository = workspaceRepository;
         this.authorizationService = authorizationService;
+        this.activityService = activityService;
     }
 
     @Transactional(readOnly = true)
@@ -65,7 +73,18 @@ public class WorkspaceService {
         authorizationService.requirePermission(organizationId, OrganizationPermission.READ_RESOURCES);
         Workspace workspace = findScopedWorkspace(organizationId, workspaceId);
         authorizationService.requirePermission(organizationId, OrganizationPermission.MANAGE_RESOURCES);
-        workspace.rename(normalizeName(name));
+        String oldName = workspace.getName();
+        String newName = normalizeName(name);
+        if (!Objects.equals(oldName, newName)) {
+            workspace.rename(newName);
+            activityService.recordEvent(
+                    organizationId,
+                    ActivityEventType.WORKSPACE_RENAMED,
+                    ActivityResourceType.WORKSPACE,
+                    workspace.getId(),
+                    ActivityMetadata.changedFields(List.of("name"))
+            );
+        }
         return workspace;
     }
 

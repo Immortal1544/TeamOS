@@ -1,5 +1,9 @@
 package com.teamos.task.service;
 
+import com.teamos.activity.entity.ActivityEventType;
+import com.teamos.activity.entity.ActivityMetadata;
+import com.teamos.activity.entity.ActivityResourceType;
+import com.teamos.activity.service.ActivityService;
 import com.teamos.common.exception.TenantResourceNotFoundException;
 import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.MembershipService;
@@ -8,6 +12,7 @@ import com.teamos.project.entity.Project;
 import com.teamos.project.repository.ProjectRepository;
 import com.teamos.task.entity.Task;
 import com.teamos.task.entity.TaskPriority;
+import com.teamos.task.entity.TaskStatus;
 import com.teamos.task.repository.TaskRepository;
 import com.teamos.user.entity.User;
 import org.springframework.stereotype.Service;
@@ -20,7 +25,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -31,17 +38,20 @@ public class TaskService {
     private final ProjectRepository projectRepository;
     private final MembershipAuthorizationService authorizationService;
     private final MembershipService membershipService;
+    private final ActivityService activityService;
 
     public TaskService(
             TaskRepository taskRepository,
             ProjectRepository projectRepository,
             MembershipAuthorizationService authorizationService,
-            MembershipService membershipService
+            MembershipService membershipService,
+            ActivityService activityService
     ) {
         this.taskRepository = taskRepository;
         this.projectRepository = projectRepository;
         this.authorizationService = authorizationService;
         this.membershipService = membershipService;
+        this.activityService = activityService;
     }
 
     @Transactional(readOnly = true)
@@ -87,7 +97,7 @@ public class TaskService {
         authorizationService.requirePermission(organizationId, OrganizationPermission.MANAGE_RESOURCES);
         Project project = requireProject(organizationId, workspaceId, projectId);
         User assignee = resolveAssignee(organizationId, assigneeId);
-        return taskRepository.saveAndFlush(Task.create(
+        Task task = taskRepository.saveAndFlush(Task.create(
                 project,
                 title.strip(),
                 description,
@@ -96,6 +106,23 @@ public class TaskService {
                 position,
                 assignee
         ));
+        activityService.recordEvent(
+                organizationId,
+                ActivityEventType.TASK_CREATED,
+                ActivityResourceType.TASK,
+                task.getId(),
+                null
+        );
+        if (assignee != null) {
+            activityService.recordEvent(
+                    organizationId,
+                    ActivityEventType.TASK_ASSIGNED,
+                    ActivityResourceType.TASK,
+                    task.getId(),
+                    ActivityMetadata.assigned(assignee.getId())
+            );
+        }
+        return task;
     }
 
     @Transactional
@@ -124,16 +151,92 @@ public class TaskService {
             );
         }
 
+        String oldTitle = task.getTitle();
+        String oldDescription = task.getDescription();
+        TaskStatus oldStatus = task.getStatus();
+        TaskPriority oldPriority = task.getPriority();
+        LocalDate oldDueDate = task.getDueDate();
+        Integer oldPosition = task.getPosition();
+        User oldAssignee = task.getAssignee();
+        UUID oldAssigneeId = oldAssignee == null ? null : oldAssignee.getId();
+
+        String newTitle = update.titleProvided() ? update.title().strip() : oldTitle;
+        String newDescription = update.descriptionProvided() ? update.description() : oldDescription;
+        TaskStatus newStatus = update.statusProvided() ? update.status() : oldStatus;
+        TaskPriority newPriority = update.priorityProvided() ? update.priority() : oldPriority;
+        LocalDate newDueDate = update.dueDateProvided() ? update.dueDate() : oldDueDate;
+        Integer newPosition = update.positionProvided() ? update.position() : oldPosition;
+        UUID newAssigneeId = update.assigneeProvided()
+                ? (assignee == null ? null : assignee.getId())
+                : oldAssigneeId;
+
+        List<String> changedFields = new ArrayList<>(5);
+        if (!Objects.equals(oldTitle, newTitle)) {
+            changedFields.add("title");
+        }
+        if (!Objects.equals(oldDescription, newDescription)) {
+            changedFields.add("description");
+        }
+        if (!Objects.equals(oldPriority, newPriority)) {
+            changedFields.add("priority");
+        }
+        if (!Objects.equals(oldDueDate, newDueDate)) {
+            changedFields.add("dueDate");
+        }
+        if (!Objects.equals(oldPosition, newPosition)) {
+            changedFields.add("position");
+        }
+
         task.updateCollaborativeFields(
-                update.titleProvided() ? update.title().strip() : task.getTitle(),
-                update.descriptionProvided() ? update.description() : task.getDescription(),
-                update.statusProvided() ? update.status() : task.getStatus(),
-                update.priorityProvided() ? update.priority() : task.getPriority(),
-                update.dueDateProvided() ? update.dueDate() : task.getDueDate(),
-                update.positionProvided() ? update.position() : task.getPosition()
+                newTitle,
+                newDescription,
+                newStatus,
+                newPriority,
+                newDueDate,
+                newPosition
         );
         if (update.assigneeProvided()) {
             task.assignTo(assignee);
+        }
+
+        if (!changedFields.isEmpty()) {
+            activityService.recordEvent(
+                    organizationId,
+                    ActivityEventType.TASK_UPDATED,
+                    ActivityResourceType.TASK,
+                    task.getId(),
+                    ActivityMetadata.changedFields(changedFields)
+            );
+        }
+        if (!Objects.equals(oldStatus, newStatus)) {
+            activityService.recordEvent(
+                    organizationId,
+                    ActivityEventType.TASK_STATUS_CHANGED,
+                    ActivityResourceType.TASK,
+                    task.getId(),
+                    ActivityMetadata.statusChange(oldStatus.name(), newStatus.name())
+            );
+        }
+        if (!Objects.equals(oldAssigneeId, newAssigneeId)) {
+            ActivityEventType assignmentEventType;
+            ActivityMetadata assignmentMetadata;
+            if (oldAssigneeId == null) {
+                assignmentEventType = ActivityEventType.TASK_ASSIGNED;
+                assignmentMetadata = ActivityMetadata.assigned(newAssigneeId);
+            } else if (newAssigneeId == null) {
+                assignmentEventType = ActivityEventType.TASK_UNASSIGNED;
+                assignmentMetadata = ActivityMetadata.unassigned(oldAssigneeId);
+            } else {
+                assignmentEventType = ActivityEventType.TASK_REASSIGNED;
+                assignmentMetadata = ActivityMetadata.reassigned(oldAssigneeId, newAssigneeId);
+            }
+            activityService.recordEvent(
+                    organizationId,
+                    assignmentEventType,
+                    ActivityResourceType.TASK,
+                    task.getId(),
+                    assignmentMetadata
+            );
         }
         return task;
     }

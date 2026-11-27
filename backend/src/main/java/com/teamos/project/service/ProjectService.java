@@ -1,5 +1,9 @@
 package com.teamos.project.service;
 
+import com.teamos.activity.entity.ActivityEventType;
+import com.teamos.activity.entity.ActivityMetadata;
+import com.teamos.activity.entity.ActivityResourceType;
+import com.teamos.activity.service.ActivityService;
 import com.teamos.common.exception.TenantResourceNotFoundException;
 import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.OrganizationPermission;
@@ -14,7 +18,9 @@ import org.springframework.validation.annotation.Validated;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.Valid;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -24,15 +30,18 @@ public class ProjectService {
     private final ProjectRepository projectRepository;
     private final WorkspaceRepository workspaceRepository;
     private final MembershipAuthorizationService authorizationService;
+    private final ActivityService activityService;
 
     public ProjectService(
             ProjectRepository projectRepository,
             WorkspaceRepository workspaceRepository,
-            MembershipAuthorizationService authorizationService
+            MembershipAuthorizationService authorizationService,
+            ActivityService activityService
     ) {
         this.projectRepository = projectRepository;
         this.workspaceRepository = workspaceRepository;
         this.authorizationService = authorizationService;
+        this.activityService = activityService;
     }
 
     @Transactional(readOnly = true)
@@ -61,9 +70,17 @@ public class ProjectService {
     ) {
         authorizationService.requirePermission(organizationId, OrganizationPermission.MANAGE_RESOURCES);
         Workspace workspace = requireWorkspace(organizationId, workspaceId);
-        return projectRepository.saveAndFlush(
+        Project project = projectRepository.saveAndFlush(
                 Project.create(workspace, normalizeName(name), description)
         );
+        activityService.recordEvent(
+                organizationId,
+                ActivityEventType.PROJECT_CREATED,
+                ActivityResourceType.PROJECT,
+                project.getId(),
+                null
+        );
+        return project;
     }
 
     @Transactional
@@ -77,11 +94,35 @@ public class ProjectService {
         requireWorkspace(organizationId, workspaceId);
         Project project = findScopedProject(organizationId, workspaceId, projectId);
         authorizationService.requirePermission(organizationId, OrganizationPermission.MANAGE_RESOURCES);
-        if (update.nameProvided()) {
-            project.rename(normalizeName(update.name()));
+
+        String oldName = project.getName();
+        String oldDescription = project.getDescription();
+        String newName = update.nameProvided() ? normalizeName(update.name()) : oldName;
+        String newDescription = update.descriptionProvided() ? update.description() : oldDescription;
+        List<String> changedFields = new ArrayList<>(2);
+        boolean nameChanged = !Objects.equals(oldName, newName);
+        boolean descriptionChanged = !Objects.equals(oldDescription, newDescription);
+        if (nameChanged) {
+            changedFields.add("name");
         }
-        if (update.descriptionProvided()) {
-            project.updateDescription(update.description());
+        if (descriptionChanged) {
+            changedFields.add("description");
+        }
+
+        if (nameChanged) {
+            project.rename(newName);
+        }
+        if (descriptionChanged) {
+            project.updateDescription(newDescription);
+        }
+        if (!changedFields.isEmpty()) {
+            activityService.recordEvent(
+                    organizationId,
+                    ActivityEventType.PROJECT_UPDATED,
+                    ActivityResourceType.PROJECT,
+                    project.getId(),
+                    ActivityMetadata.changedFields(changedFields)
+            );
         }
         return project;
     }
