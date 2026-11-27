@@ -7,6 +7,7 @@ import com.teamos.membership.service.MembershipService;
 import com.teamos.membership.service.OrganizationPermission;
 import com.teamos.notification.dto.NotificationPageResponse;
 import com.teamos.notification.dto.NotificationResponse;
+import com.teamos.notification.dto.NotificationUnreadCountResponse;
 import com.teamos.notification.entity.Notification;
 import com.teamos.notification.entity.NotificationType;
 import com.teamos.notification.exception.InvalidNotificationPaginationException;
@@ -99,6 +100,32 @@ public class NotificationService {
                 notifications.getTotalPages(),
                 notifications.hasNext(),
                 notifications.hasPrevious()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationUnreadCountResponse countCurrentUserUnreadNotifications(
+            UUID organizationId
+    ) {
+        Membership membership = authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        );
+        UUID recipientId = Objects.requireNonNull(
+                currentUserProvider.getCurrentUserId(),
+                "Authenticated user ID must not be null"
+        );
+        if (!recipientId.equals(membership.getUser().getId())) {
+            throw new IllegalStateException(
+                    "Authenticated actor does not match authorized membership"
+            );
+        }
+
+        return new NotificationUnreadCountResponse(
+                notificationRepository.countByRecipient_IdAndOrganization_IdAndReadAtIsNull(
+                        recipientId,
+                        organizationId
+                )
         );
     }
 

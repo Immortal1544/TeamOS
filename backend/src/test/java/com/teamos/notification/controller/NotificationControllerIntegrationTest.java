@@ -345,6 +345,175 @@ class NotificationControllerIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void unreadCountExcludesReadNotificationsAndOtherRecipients() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        Instant createdAt = Instant.parse("2026-11-20T12:00:00Z");
+        persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                createdAt,
+                null
+        );
+        persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_REASSIGNED,
+                createdAt.plusSeconds(1),
+                null
+        );
+        persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                createdAt.plusSeconds(2),
+                createdAt.plusSeconds(3)
+        );
+        persistNotification(
+                data.otherUser(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                createdAt.plusSeconds(4),
+                null
+        );
+        entityManager.flush();
+
+        mockMvc.perform(get(unreadCountPath(data.organization().getId()))
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(2));
+    }
+
+    @Test
+    void unreadCountIsZeroWhenUserHasNoNotifications() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+
+        mockMvc.perform(get(unreadCountPath(data.organization().getId()))
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(0));
+    }
+
+    @Test
+    void unreadCountIsZeroWhenAllUserNotificationsAreRead() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        Instant createdAt = Instant.parse("2026-11-20T12:00:00Z");
+        persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                createdAt,
+                createdAt.plusSeconds(1)
+        );
+        persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_REASSIGNED,
+                createdAt.plusSeconds(2),
+                createdAt.plusSeconds(3)
+        );
+        entityManager.flush();
+
+        mockMvc.perform(get(unreadCountPath(data.organization().getId()))
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(0));
+    }
+
+    @Test
+    void unreadCountExcludesAnotherUsersUnreadNotifications() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        persistNotification(
+                data.otherUser(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.now(),
+                null
+        );
+        entityManager.flush();
+
+        mockMvc.perform(get(unreadCountPath(data.organization().getId()))
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(0));
+    }
+
+    @Test
+    void unreadCountExcludesNotificationsFromAnotherOrganization() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        persistNotification(
+                data.user(),
+                data.organization(),
+                data.task(),
+                NotificationType.TASK_ASSIGNED,
+                Instant.parse("2026-11-20T12:00:00Z"),
+                null
+        );
+
+        Organization otherOrganization = createOrganization(
+                "other-unread-notifications-" + UUID.randomUUID(),
+                OrganizationStatus.ACTIVE
+        );
+        entityManager.persist(otherOrganization);
+        entityManager.persist(createMembership(
+                data.user(),
+                otherOrganization,
+                MembershipRole.OWNER,
+                MembershipStatus.ACTIVE
+        ));
+        Task otherTask = createTask(otherOrganization, "Other organization task");
+        persistNotification(
+                data.user(),
+                otherOrganization,
+                otherTask,
+                NotificationType.TASK_REASSIGNED,
+                Instant.parse("2026-11-22T12:00:00Z"),
+                null
+        );
+        entityManager.flush();
+
+        mockMvc.perform(get(unreadCountPath(data.organization().getId()))
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(1));
+    }
+
+    @Test
+    void suspendedMembershipCannotReadUnreadCount() throws Exception {
+        TestData data = createTestData(MembershipStatus.SUSPENDED, OrganizationStatus.ACTIVE);
+
+        mockMvc.perform(get(unreadCountPath(data.organization().getId()))
+                        .session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void missingMembershipCannotReadUnreadCount() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+        User outsider = createUser("notification-count-outsider-"
+                + UUID.randomUUID() + "@example.com");
+        entityManager.persist(outsider);
+        entityManager.flush();
+
+        mockMvc.perform(get(unreadCountPath(data.organization().getId()))
+                        .session(authenticatedSession(outsider.getId())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void unreadCountEndpointRequiresAuthentication() throws Exception {
+        mockMvc.perform(get(unreadCountPath(UUID.randomUUID())))
+                .andExpect(status().isUnauthorized());
+    }
+
     private TestData createTestData(
             MembershipStatus userMembershipStatus,
             OrganizationStatus organizationStatus
@@ -459,6 +628,10 @@ class NotificationControllerIntegrationTest {
 
     private static String basePath(UUID organizationId) {
         return "/api/v1/organizations/" + organizationId + "/notifications";
+    }
+
+    private static String unreadCountPath(UUID organizationId) {
+        return basePath(organizationId) + "/unread-count";
     }
 
     private record TestData(

@@ -1,8 +1,11 @@
 package com.teamos.notification.service;
 
 import com.teamos.common.exception.TenantResourceNotFoundException;
+import com.teamos.membership.entity.Membership;
 import com.teamos.membership.service.MembershipAuthorizationService;
 import com.teamos.membership.service.MembershipService;
+import com.teamos.membership.service.OrganizationPermission;
+import com.teamos.notification.dto.NotificationUnreadCountResponse;
 import com.teamos.notification.entity.Notification;
 import com.teamos.notification.entity.NotificationType;
 import com.teamos.notification.repository.NotificationRepository;
@@ -193,6 +196,67 @@ class NotificationServiceTest {
         );
 
         verify(notificationRepository, never()).save(any(Notification.class));
+    }
+
+    @Test
+    void unreadCountUsesAuthenticatedUserAndScopedCountQuery() {
+        UUID organizationId = UUID.randomUUID();
+        UUID recipientId = UUID.randomUUID();
+        Membership membership = mock(Membership.class);
+        User authorizedUser = mock(User.class);
+        when(authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        )).thenReturn(membership);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(recipientId);
+        when(membership.getUser()).thenReturn(authorizedUser);
+        when(authorizedUser.getId()).thenReturn(recipientId);
+        when(notificationRepository.countByRecipient_IdAndOrganization_IdAndReadAtIsNull(
+                recipientId,
+                organizationId
+        )).thenReturn(5L);
+
+        NotificationUnreadCountResponse response =
+                notificationService.countCurrentUserUnreadNotifications(organizationId);
+
+        assertEquals(5L, response.unreadCount());
+        verify(authorizationService).requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        );
+        verify(notificationRepository)
+                .countByRecipient_IdAndOrganization_IdAndReadAtIsNull(
+                        recipientId,
+                        organizationId
+                );
+        verify(notificationRepository, never())
+                .findAllByRecipient_IdAndOrganization_IdOrderByCreatedAtDescIdDesc(
+                        any(),
+                        any(),
+                        any()
+                );
+    }
+
+    @Test
+    void unreadCountRejectsAuthenticatedUserMismatchBeforeQueryingRepository() {
+        UUID organizationId = UUID.randomUUID();
+        UUID authenticatedUserId = UUID.randomUUID();
+        Membership membership = mock(Membership.class);
+        User authorizedUser = mock(User.class);
+        when(authorizationService.requirePermission(
+                organizationId,
+                OrganizationPermission.READ_RESOURCES
+        )).thenReturn(membership);
+        when(currentUserProvider.getCurrentUserId()).thenReturn(authenticatedUserId);
+        when(membership.getUser()).thenReturn(authorizedUser);
+        when(authorizedUser.getId()).thenReturn(UUID.randomUUID());
+
+        assertThrows(IllegalStateException.class, () ->
+                notificationService.countCurrentUserUnreadNotifications(organizationId)
+        );
+
+        verify(notificationRepository, never())
+                .countByRecipient_IdAndOrganization_IdAndReadAtIsNull(any(), any());
     }
 
     private Task stubTaskInOrganization(UUID taskId, UUID organizationId) {

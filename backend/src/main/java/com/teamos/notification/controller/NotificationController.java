@@ -1,6 +1,7 @@
 package com.teamos.notification.controller;
 
 import com.teamos.notification.dto.NotificationPageResponse;
+import com.teamos.notification.dto.NotificationUnreadCountResponse;
 import com.teamos.notification.service.NotificationService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -27,5 +28,12 @@ public class NotificationController {
             @RequestParam(defaultValue = "" + NotificationService.DEFAULT_PAGE_SIZE) int size
     ) {
         return notificationService.findCurrentUserNotifications(organizationId, page, size);
+    }
+
+    @GetMapping("/unread-count")
+    public NotificationUnreadCountResponse countCurrentUserUnreadNotifications(
+            @PathVariable UUID organizationId
+    ) {
+        return notificationService.countCurrentUserUnreadNotifications(organizationId);
     }
 }
