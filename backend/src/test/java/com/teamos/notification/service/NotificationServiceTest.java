@@ -23,6 +23,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -33,9 +34,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -279,8 +280,7 @@ class NotificationServiceTest {
                 )
         );
 
-        verify(notificationRepository, never())
-                .findByIdAndRecipient_IdAndOrganization_Id(any(), any(), any());
+        verifyNoInteractions(notificationRepository);
     }
 
     @Test
@@ -305,25 +305,30 @@ class NotificationServiceTest {
                 )
         );
 
-        verify(notificationRepository, never())
-                .findByIdAndRecipient_IdAndOrganization_Id(any(), any(), any());
+        verifyNoInteractions(notificationRepository);
     }
 
     @Test
-    void markingUnreadNotificationUsesAllIdsAndReturnsItsResponse() {
+    void markingUnreadNotificationUsesAtomicScopedUpdateAndReturnsItsResponse() {
         UUID organizationId = UUID.randomUUID();
         UUID recipientId = UUID.randomUUID();
         UUID notificationId = UUID.randomUUID();
         UUID taskId = UUID.randomUUID();
         Instant createdAt = Instant.parse("2026-11-20T12:00:00Z");
+        Instant readAt = Instant.parse("2026-11-21T12:00:00Z");
         authorize(organizationId, recipientId);
         Notification notification = stubNotification(
                 notificationId,
                 organizationId,
                 taskId,
                 createdAt,
-                null
+                readAt
         );
+        when(notificationRepository.markAsReadIfUnread(
+                notificationId,
+                recipientId,
+                organizationId
+        )).thenReturn(1);
         when(notificationRepository.findByIdAndRecipient_IdAndOrganization_Id(
                 notificationId,
                 recipientId,
@@ -335,18 +340,23 @@ class NotificationServiceTest {
                 notificationId
         );
 
-        verify(notificationRepository).findByIdAndRecipient_IdAndOrganization_Id(
+        InOrder repositoryOrder = inOrder(notificationRepository);
+        repositoryOrder.verify(notificationRepository).markAsReadIfUnread(
                 notificationId,
                 recipientId,
                 organizationId
         );
-        verify(notification).markAsRead();
+        repositoryOrder.verify(notificationRepository).findByIdAndRecipient_IdAndOrganization_Id(
+                notificationId,
+                recipientId,
+                organizationId
+        );
         assertEquals(notificationId, response.id());
         assertEquals(organizationId, response.organizationId());
         assertEquals(taskId, response.taskId());
         assertEquals(NotificationType.TASK_ASSIGNED, response.notificationType());
         assertEquals(createdAt, response.createdAt());
-        assertNull(response.readAt());
+        assertEquals(readAt, response.readAt());
     }
 
     @Test
@@ -363,6 +373,11 @@ class NotificationServiceTest {
                 Instant.parse("2026-11-19T12:00:00Z"),
                 originalReadAt
         );
+        when(notificationRepository.markAsReadIfUnread(
+                notificationId,
+                recipientId,
+                organizationId
+        )).thenReturn(0);
         when(notificationRepository.findByIdAndRecipient_IdAndOrganization_Id(
                 notificationId,
                 recipientId,
@@ -374,7 +389,11 @@ class NotificationServiceTest {
                 notificationId
         );
 
-        verify(notification, never()).markAsRead();
+        verify(notificationRepository).markAsReadIfUnread(
+                notificationId,
+                recipientId,
+                organizationId
+        );
         assertEquals(originalReadAt, response.readAt());
     }
 
@@ -384,6 +403,11 @@ class NotificationServiceTest {
         UUID recipientId = UUID.randomUUID();
         UUID notificationId = UUID.randomUUID();
         authorize(organizationId, recipientId);
+        when(notificationRepository.markAsReadIfUnread(
+                notificationId,
+                recipientId,
+                organizationId
+        )).thenReturn(0);
         when(notificationRepository.findByIdAndRecipient_IdAndOrganization_Id(
                 notificationId,
                 recipientId,

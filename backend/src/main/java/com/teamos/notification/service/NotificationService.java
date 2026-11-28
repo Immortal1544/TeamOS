@@ -149,6 +149,11 @@ public class NotificationService {
             );
         }
 
+        notificationRepository.markAsReadIfUnread(
+                notificationId,
+                recipientId,
+                organizationId
+        );
         Notification notification = notificationRepository
                 .findByIdAndRecipient_IdAndOrganization_Id(
                         notificationId,
@@ -156,9 +161,6 @@ public class NotificationService {
                         organizationId
                 )
                 .orElseThrow(TenantResourceNotFoundException::new);
-        if (notification.getReadAt() == null) {
-            notification.markAsRead();
-        }
         return toResponse(notification);
     }
 

@@ -622,6 +622,17 @@ class NotificationControllerIntegrationTest {
     }
 
     @Test
+    void missingNotificationCannotBeMarkedRead() throws Exception {
+        TestData data = createTestData(MembershipStatus.ACTIVE, OrganizationStatus.ACTIVE);
+
+        mockMvc.perform(patch(notificationReadPath(
+                        data.organization().getId(),
+                        UUID.randomUUID()
+                )).with(csrf()).session(authenticatedSession(data.user().getId())))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void suspendedMembershipCannotMarkNotificationRead() throws Exception {
         TestData data = createTestData(MembershipStatus.SUSPENDED, OrganizationStatus.ACTIVE);
         Notification notification = persistNotification(

@@ -36,6 +36,21 @@ public interface NotificationRepository extends Repository<Notification, UUID> {
     @Query("""
             UPDATE Notification n
             SET n.readAt = CURRENT_TIMESTAMP
+            WHERE n.id = :notificationId
+              AND n.recipient.id = :recipientId
+              AND n.organization.id = :organizationId
+              AND n.readAt IS NULL
+            """)
+    int markAsReadIfUnread(
+            @Param("notificationId") UUID notificationId,
+            @Param("recipientId") UUID recipientId,
+            @Param("organizationId") UUID organizationId
+    );
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            UPDATE Notification n
+            SET n.readAt = CURRENT_TIMESTAMP
             WHERE n.recipient.id = :recipientId
               AND n.organization.id = :organizationId
               AND n.readAt IS NULL
