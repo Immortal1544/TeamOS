@@ -41,6 +41,15 @@ public class MembershipAuthorizationService {
     }
 
     @Transactional(readOnly = true)
+    public boolean hasActiveMembership(UUID userId, UUID organizationId) {
+        return membershipRepository.findByUserIdAndOrganizationId(userId, organizationId)
+                .filter(candidate -> candidate.getStatus() == MembershipStatus.ACTIVE)
+                .filter(candidate -> candidate.getOrganization().getStatus()
+                        == OrganizationStatus.ACTIVE)
+                .isPresent();
+    }
+
+    @Transactional(readOnly = true)
     public Membership requireCanManageMember(
             UUID organizationId,
             MembershipRole existingRole,
