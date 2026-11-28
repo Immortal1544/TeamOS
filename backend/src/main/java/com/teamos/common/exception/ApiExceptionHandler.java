@@ -2,6 +2,7 @@ package com.teamos.common.exception;
 
 import com.teamos.activity.exception.InvalidActivityPaginationException;
 import com.teamos.notification.exception.InvalidNotificationPaginationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -24,6 +25,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(TenantResourceNotFoundException.class)
     public ResponseEntity<ProblemDetail> handleTenantResourceNotFound() {
         return problem(HttpStatus.NOT_FOUND, "Resource not found");
+    }
+
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<ProblemDetail> handleOptimisticLockingFailure() {
+        return problem(HttpStatus.CONFLICT, "Resource was modified by another request");
     }
 
     @ExceptionHandler(InvalidActivityPaginationException.class)
