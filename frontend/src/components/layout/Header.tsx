@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../../auth/AuthContext";
 import { useOrganization } from "../../organization/OrganizationContext";
+import { NotificationCenter } from "../notifications/NotificationCenter";
 
 export function Header() {
   const { user, logout, error: authError } = useAuth();
@@ -36,6 +37,7 @@ export function Header() {
         {status === "error" && <span role="alert" className="text-sm text-red-300">{error}</span>}
       </div>
       <div className="flex items-center gap-4">
+        <NotificationCenter organizationId={activeOrganization?.id ?? null} />
         <span className="max-w-48 truncate text-sm text-slate-300">{user?.email}</span>
         <button onClick={signOut} className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800">Sign out</button>
       </div>
