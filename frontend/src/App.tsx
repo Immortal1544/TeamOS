@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { Link, Navigate, Route, Routes } from "react-router-dom";
+import { Link, Navigate, Outlet, Route, Routes, useParams } from "react-router-dom";
 import { LayoutDashboard } from "lucide-react";
 import type { LoginCredentials } from "./api/auth";
 import { useAuth } from "./auth/AuthContext";
-import { useOrganization } from "./organization/OrganizationContext";
+import { ApplicationLayout } from "./components/layout/ApplicationLayout";
+import { ActivityPage, DashboardPage, WorkspacePage } from "./pages/DashboardPage";
 
 function LandingPage() {
   const { status, error, clearError } = useAuth();
@@ -55,47 +56,15 @@ function LoginPage() {
   );
 }
 
-function ApplicationShell() {
-  const { user, status, error: authError, logout } = useAuth();
-  const { organizations, activeOrganization, status: organizationStatus, error: organizationError, selectOrganization } = useOrganization();
-  const [logoutError, setLogoutError] = useState<string | null>(null);
-
-  if (status === "loading") return <StatusPage message="Checking your session…" />;
+function ProtectedApplication() {
+  const { status, user } = useAuth();
   if (status !== "authenticated" || !user) return <Navigate to="/login" replace />;
-
-  async function signOut() {
-    setLogoutError(null);
-    try { await logout(); } catch {
-  setLogoutError(
-    "Sign out failed. You are still signed in. Please try again.",
-  );
+  return <Outlet />;
 }
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 px-6 py-4">
-        <Link to="/" className="font-semibold text-cyan-400">TeamOS</Link>
-        <div className="flex items-center gap-4">
-          <span className="text-sm text-slate-300">{user.email}</span>
-          <button onClick={signOut} className="rounded-lg border border-slate-700 px-3 py-2 text-sm hover:bg-slate-800">Sign out</button>
-        </div>
-      </header>
-      <main className="mx-auto max-w-4xl space-y-6 px-6 py-10">
-        <div><h1 className="text-3xl font-bold">Workspace</h1><p className="mt-2 text-slate-400">Choose an organization to continue.</p></div>
-        {(authError || logoutError) && <p role="alert" className="text-sm text-amber-300">{logoutError ?? authError}</p>}
-        {organizationStatus === "loading" && <p className="text-slate-400">Loading organizations…</p>}
-        {organizationStatus === "error" && <p role="alert" className="text-red-300">{organizationError}</p>}
-        {organizationStatus === "loaded" && organizations.length === 0 && <p className="rounded-xl border border-slate-800 p-5 text-slate-400">No organizations are available for this account.</p>}
-        {organizations.length > 0 && <label className="block max-w-md text-sm text-slate-300">Active organization
-          <select value={activeOrganization?.id ?? ""} onChange={(event) => selectOrganization(event.target.value)} className="mt-2 block w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-3 text-white">
-            <option value="">Select an organization</option>
-            {organizations.map((organization) => <option key={organization.id} value={organization.id}>{organization.name} · {organization.role}</option>)}
-          </select>
-        </label>}
-        {activeOrganization && <section className="rounded-xl border border-slate-800 bg-slate-900 p-5"><h2 className="text-xl font-semibold">{activeOrganization.name}</h2><p className="mt-1 text-sm text-slate-400">Organization selected. Workspace features will appear here.</p></section>}
-      </main>
-    </div>
-  );
+function WorkspaceRoute() {
+  const { workspaceId } = useParams();
+  return workspaceId ? <WorkspacePage workspaceId={workspaceId} /> : <Navigate to="/app" replace />;
 }
 
 function StatusPage({ message }: { message: string }) {
@@ -108,7 +77,13 @@ function App() {
   return <Routes>
     <Route path="/" element={<LandingPage />} />
     <Route path="/login" element={<LoginPage />} />
-    <Route path="/app" element={<ApplicationShell />} />
+    <Route path="/app" element={<ProtectedApplication />}>
+      <Route element={<ApplicationLayout />}>
+        <Route index element={<DashboardPage />} />
+        <Route path="activity" element={<ActivityPage />} />
+        <Route path="workspaces/:workspaceId" element={<WorkspaceRoute />} />
+      </Route>
+    </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes>;
 }
