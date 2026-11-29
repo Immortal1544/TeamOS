@@ -8,7 +8,7 @@ const workspaceLinkClass = ({ isActive }: { isActive: boolean }) =>
 
 export function WorkspaceNavigation() {
   const { activeOrganization } = useOrganization();
-  const { workspaces, status, error } = useWorkspaceOverview();
+  const { workspaces, projectsByWorkspace, status, error } = useWorkspaceOverview();
 
   return (
     <section className="mt-8" aria-label="Workspaces">
@@ -20,9 +20,18 @@ export function WorkspaceNavigation() {
       {activeOrganization && status === "error" && <p role="alert" className="px-3 py-2 text-sm text-red-300">{error}</p>}
       {activeOrganization && status === "loaded" && workspaces.length === 0 && <p className="px-3 py-2 text-sm text-slate-500">No workspaces yet</p>}
       {activeOrganization && status === "loaded" && workspaces.map((workspace) => (
-        <NavLink key={workspace.id} to={`/app/workspaces/${workspace.id}`} className={workspaceLinkClass}>
-          <span className="truncate">{workspace.name}</span>
-        </NavLink>
+        <div key={workspace.id} className="mb-1">
+          <NavLink to={`/app/workspaces/${workspace.id}`} className={workspaceLinkClass}>
+            <span className="truncate">{workspace.name}</span>
+          </NavLink>
+          <div className="ml-4 mt-1 border-l border-slate-800 pl-2">
+            {(projectsByWorkspace[workspace.id] ?? []).map((project) => (
+              <NavLink key={project.id} to={`/app/workspaces/${workspace.id}/projects/${project.id}`} className={({ isActive }) => `block truncate rounded-md px-3 py-1.5 text-xs transition ${isActive ? "text-violet-300" : "text-slate-500 hover:text-slate-200"}`}>
+                {project.name}
+              </NavLink>
+            ))}
+          </div>
+        </div>
       ))}
     </section>
   );

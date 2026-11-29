@@ -5,6 +5,7 @@ import type { LoginCredentials } from "./api/auth";
 import { useAuth } from "./auth/AuthContext";
 import { ApplicationLayout } from "./components/layout/ApplicationLayout";
 import { ActivityPage, DashboardPage, WorkspacePage } from "./pages/DashboardPage";
+import { ProjectTasksPage } from "./pages/ProjectTasksPage";
 
 function LandingPage() {
   const { status, error, clearError } = useAuth();
@@ -67,6 +68,12 @@ function WorkspaceRoute() {
   return workspaceId ? <WorkspacePage workspaceId={workspaceId} /> : <Navigate to="/app" replace />;
 }
 
+function ProjectTasksRoute() {
+  const { workspaceId, projectId } = useParams();
+  if (!workspaceId || !projectId) return <Navigate to="/app" replace />;
+  return <ProjectTasksPage workspaceId={workspaceId} projectId={projectId} />;
+}
+
 function StatusPage({ message }: { message: string }) {
   return <main className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-300" role="status">{message}</main>;
 }
@@ -82,6 +89,7 @@ function App() {
         <Route index element={<DashboardPage />} />
         <Route path="activity" element={<ActivityPage />} />
         <Route path="workspaces/:workspaceId" element={<WorkspaceRoute />} />
+        <Route path="workspaces/:workspaceId/projects/:projectId" element={<ProjectTasksRoute />} />
       </Route>
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />

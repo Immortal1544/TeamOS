@@ -49,7 +49,7 @@ export function ProjectOverview({ workspaceId }: { workspaceId?: string }) {
                     <li key={project.id} className="flex gap-3 px-5 py-4">
                       <FolderKanban className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
                       <div className="min-w-0">
-                        <h3 className="truncate text-sm font-medium text-slate-100">{project.name}</h3>
+                        <h3 className="truncate text-sm font-medium text-slate-100"><Link to={`/app/workspaces/${workspace.id}/projects/${project.id}`} className="hover:text-violet-300">{project.name}</Link></h3>
                         {project.description && <p className="mt-1 line-clamp-2 text-sm text-slate-400">{project.description}</p>}
                       </div>
                     </li>
