@@ -11,6 +11,7 @@ import com.teamos.notification.dto.NotificationResponse;
 import com.teamos.notification.dto.NotificationUnreadCountResponse;
 import com.teamos.notification.entity.Notification;
 import com.teamos.notification.entity.NotificationType;
+import com.teamos.notification.event.NotificationCreatedEvent;
 import com.teamos.notification.exception.InvalidNotificationPaginationException;
 import com.teamos.notification.repository.NotificationRepository;
 import com.teamos.organization.entity.Organization;
@@ -20,6 +21,7 @@ import com.teamos.task.repository.TaskRepository;
 import com.teamos.user.entity.User;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,19 +47,22 @@ public class NotificationService {
     private final TaskRepository taskRepository;
     private final MembershipAuthorizationService authorizationService;
     private final CurrentUserProvider currentUserProvider;
+    private final ApplicationEventPublisher eventPublisher;
 
     public NotificationService(
             NotificationRepository notificationRepository,
             MembershipService membershipService,
             TaskRepository taskRepository,
             MembershipAuthorizationService authorizationService,
-            CurrentUserProvider currentUserProvider
+            CurrentUserProvider currentUserProvider,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.notificationRepository = notificationRepository;
         this.membershipService = membershipService;
         this.taskRepository = taskRepository;
         this.authorizationService = authorizationService;
         this.currentUserProvider = currentUserProvider;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional(readOnly = true)
@@ -214,11 +219,16 @@ public class NotificationService {
             throw new TenantResourceNotFoundException();
         }
 
-        notificationRepository.save(Notification.create(
+        Notification notification = notificationRepository.save(Notification.create(
                 recipient,
                 taskOrganization,
                 task,
                 notificationType
+        ));
+        eventPublisher.publishEvent(new NotificationCreatedEvent(
+                notification.getId(),
+                taskOrganization.getId(),
+                recipient.getId()
         ));
     }
 

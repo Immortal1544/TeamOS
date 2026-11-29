@@ -10,6 +10,7 @@ import com.teamos.notification.dto.NotificationResponse;
 import com.teamos.notification.dto.NotificationUnreadCountResponse;
 import com.teamos.notification.entity.Notification;
 import com.teamos.notification.entity.NotificationType;
+import com.teamos.notification.event.NotificationCreatedEvent;
 import com.teamos.notification.repository.NotificationRepository;
 import com.teamos.organization.entity.Organization;
 import com.teamos.project.entity.Project;
@@ -28,6 +29,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -61,6 +64,9 @@ class NotificationServiceTest {
     @Mock
     private CurrentUserProvider currentUserProvider;
 
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
     @InjectMocks
     private NotificationService notificationService;
 
@@ -70,19 +76,29 @@ class NotificationServiceTest {
         UUID organizationId = UUID.randomUUID();
         UUID taskId = UUID.randomUUID();
         UUID recipientId = UUID.randomUUID();
+        UUID notificationId = UUID.randomUUID();
         User recipient = mock(User.class);
         Task task = stubTaskInOrganization(taskId, organizationId);
         when(recipient.getId()).thenReturn(recipientId);
         when(membershipService.requireActiveMembershipForUser(recipientId, organizationId))
                 .thenReturn(recipient);
         when(taskRepository.findById(taskId)).thenReturn(Optional.of(task));
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(invocation -> {
+            Notification notification = invocation.getArgument(0);
+            ReflectionTestUtils.setField(notification, "id", notificationId);
+            return notification;
+        });
 
         notificationService.createNotification(organizationId, taskId, recipientId, type);
 
-        ArgumentCaptor<Notification> notificationCaptor =
-                ArgumentCaptor.forClass(Notification.class);
-        verify(notificationRepository).save(notificationCaptor.capture());
+        ArgumentCaptor<Notification> notificationCaptor = ArgumentCaptor.forClass(Notification.class);
+        InOrder persistenceAndEventOrder = inOrder(notificationRepository, eventPublisher);
+        persistenceAndEventOrder.verify(notificationRepository).save(notificationCaptor.capture());
+        persistenceAndEventOrder.verify(eventPublisher).publishEvent(
+                new NotificationCreatedEvent(notificationId, organizationId, recipientId)
+        );
         Notification notification = notificationCaptor.getValue();
+        assertEquals(notificationId, notification.getId());
         assertEquals(recipientId, notification.getRecipientId());
         assertEquals(organizationId, notification.getOrganizationId());
         assertEquals(taskId, notification.getTaskId());
@@ -128,7 +144,7 @@ class NotificationServiceTest {
                 )
         );
 
-        verifyNoInteractions(notificationRepository, membershipService, taskRepository);
+        verifyNoInteractions(notificationRepository, membershipService, taskRepository, eventPublisher);
     }
 
     @Test
@@ -150,6 +166,7 @@ class NotificationServiceTest {
 
         verify(taskRepository, never()).findById(any());
         verify(notificationRepository, never()).save(any(Notification.class));
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -180,6 +197,7 @@ class NotificationServiceTest {
         );
 
         verify(notificationRepository, never()).save(any(Notification.class));
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -202,6 +220,7 @@ class NotificationServiceTest {
         );
 
         verify(notificationRepository, never()).save(any(Notification.class));
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test

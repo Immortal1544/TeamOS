@@ -3,6 +3,7 @@ package com.teamos.task.service;
 import com.teamos.activity.entity.ActivityEvent;
 import com.teamos.config.PostgreSqlTestContainerConfiguration;
 import com.teamos.membership.entity.Membership;
+import com.teamos.notification.dto.NotificationCreatedMessage;
 import com.teamos.notification.entity.Notification;
 import com.teamos.notification.entity.NotificationType;
 import com.teamos.notification.repository.NotificationRepository;
@@ -12,6 +13,7 @@ import com.teamos.security.TeamOsPrincipal;
 import com.teamos.task.entity.Task;
 import com.teamos.task.entity.TaskPriority;
 import com.teamos.task.repository.TaskRepository;
+import com.teamos.task.service.TaskUpdateCommand;
 import com.teamos.user.entity.User;
 import com.teamos.workspace.entity.Workspace;
 import jakarta.persistence.EntityManager;
@@ -22,6 +24,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -30,6 +33,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.UUID;
 
@@ -37,6 +41,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 @SpringBootTest
 @Import(PostgreSqlTestContainerConfiguration.class)
@@ -47,6 +56,9 @@ class TaskNotificationTransactionIntegrationTest {
     private final NotificationRepository notificationRepository;
     private final EntityManager entityManager;
     private final PlatformTransactionManager transactionManager;
+
+    @MockitoBean
+    private SimpMessagingTemplate messagingTemplate;
 
     @Autowired
     TaskNotificationTransactionIntegrationTest(
@@ -61,6 +73,135 @@ class TaskNotificationTransactionIntegrationTest {
         this.notificationRepository = notificationRepository;
         this.entityManager = entityManager;
         this.transactionManager = transactionManager;
+    }
+
+    @Test
+    void sendsCommittedAssignmentToExactRecipientDestinationOnlyAfterCommit() {
+        Fixture fixture = createCommittedFixtures();
+        try {
+            setAuthenticatedUser(fixture);
+            TransactionTemplate commitTransaction = new TransactionTemplate(transactionManager);
+            UUID taskId = commitTransaction.execute(status -> {
+                Task task = taskService.create(
+                        fixture.organizationId(),
+                        fixture.workspaceId(),
+                        fixture.projectId(),
+                        "Committed notification verification task",
+                        null,
+                        TaskPriority.MEDIUM,
+                        null,
+                        0,
+                        fixture.recipientId()
+                );
+                entityManager.flush();
+                assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+                verifyNoInteractions(messagingTemplate);
+                assertEquals(1, notificationsFor(fixture).getTotalElements());
+                return task.getId();
+            });
+
+            assertNotNull(taskId);
+            Notification notification = notificationsFor(fixture).getContent().get(0);
+            verify(messagingTemplate).convertAndSend(
+                    eq(destination(fixture, fixture.recipientId())),
+                    eq(new NotificationCreatedMessage(notification.getId()))
+            );
+            verifyNoMoreInteractions(messagingTemplate);
+        } finally {
+            SecurityContextHolder.clearContext();
+            deleteFixtures(fixture);
+        }
+    }
+
+    @Test
+    void reassignmentNotifiesNewAssigneeAndNotPreviousAssignee() {
+        Fixture fixture = createCommittedFixtures();
+        try {
+            setAuthenticatedUser(fixture);
+            TransactionTemplate createTransaction = new TransactionTemplate(transactionManager);
+            UUID taskId = createTransaction.execute(status -> {
+                Task task = taskService.create(
+                        fixture.organizationId(),
+                        fixture.workspaceId(),
+                        fixture.projectId(),
+                        "Reassignment notification verification task",
+                        null,
+                        TaskPriority.MEDIUM,
+                        null,
+                        0,
+                        fixture.recipientId()
+                );
+                entityManager.flush();
+                verifyNoInteractions(messagingTemplate);
+                return task.getId();
+            });
+            assertNotNull(taskId);
+            verify(messagingTemplate).convertAndSend(
+                    eq(destination(fixture, fixture.recipientId())),
+                    org.mockito.ArgumentMatchers.any(NotificationCreatedMessage.class)
+            );
+
+            reset(messagingTemplate);
+            setAuthenticatedUser(fixture.recipientId(), "recipient@example.com");
+            TransactionTemplate reassignTransaction = new TransactionTemplate(transactionManager);
+            reassignTransaction.executeWithoutResult(status -> {
+                taskService.update(
+                        fixture.organizationId(),
+                        fixture.workspaceId(),
+                        fixture.projectId(),
+                        taskId,
+                        assignmentUpdate(fixture.actorId())
+                );
+                entityManager.flush();
+                assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+                verifyNoInteractions(messagingTemplate);
+            });
+
+            Notification reassignment = notificationsForRecipient(
+                    fixture,
+                    fixture.actorId()
+            ).getContent().get(0);
+            assertEquals(NotificationType.TASK_REASSIGNED, reassignment.getNotificationType());
+            verify(messagingTemplate).convertAndSend(
+                    eq(destination(fixture, fixture.actorId())),
+                    eq(new NotificationCreatedMessage(reassignment.getId()))
+            );
+            verifyNoMoreInteractions(messagingTemplate);
+            assertEquals(1, notificationsFor(fixture).getTotalElements());
+        } finally {
+            SecurityContextHolder.clearContext();
+            deleteFixtures(fixture);
+        }
+    }
+
+    @Test
+    void suppressesSelfNotificationsWithoutSending() {
+        Fixture fixture = createCommittedFixtures();
+        try {
+            setAuthenticatedUser(fixture);
+            TransactionTemplate commitTransaction = new TransactionTemplate(transactionManager);
+            commitTransaction.executeWithoutResult(status -> {
+                taskService.create(
+                        fixture.organizationId(),
+                        fixture.workspaceId(),
+                        fixture.projectId(),
+                        "Self assignment notification verification task",
+                        null,
+                        TaskPriority.MEDIUM,
+                        null,
+                        0,
+                        fixture.actorId()
+                );
+                entityManager.flush();
+                verifyNoInteractions(messagingTemplate);
+            });
+
+            verifyNoInteractions(messagingTemplate);
+            assertEquals(0, notificationsForRecipient(fixture, fixture.actorId()).getTotalElements());
+        } finally {
+            SecurityContextHolder.clearContext();
+            deleteFixtures(fixture);
+        }
     }
 
     @Test
@@ -97,12 +238,14 @@ class TaskNotificationTransactionIntegrationTest {
                 assertEquals(fixture.recipientId(), notification.getRecipientId());
                 assertEquals(createdTaskId, notification.getTaskId());
                 assertEquals(NotificationType.TASK_ASSIGNED, notification.getNotificationType());
+                verifyNoInteractions(messagingTemplate);
 
                 status.setRollbackOnly();
                 return createdTaskId;
             });
 
             assertNotNull(taskId);
+            verifyNoInteractions(messagingTemplate);
 
             TransactionTemplate verificationTransaction = new TransactionTemplate(transactionManager);
             verificationTransaction.setPropagationBehavior(
@@ -137,9 +280,13 @@ class TaskNotificationTransactionIntegrationTest {
     }
 
     private Page<Notification> notificationsFor(Fixture fixture) {
+        return notificationsForRecipient(fixture, fixture.recipientId());
+    }
+
+    private Page<Notification> notificationsForRecipient(Fixture fixture, UUID recipientId) {
         return notificationRepository
                 .findAllByRecipient_IdAndOrganization_IdOrderByCreatedAtDescIdDesc(
-                        fixture.recipientId(),
+                        recipientId,
                         fixture.organizationId(),
                         PageRequest.of(0, 20)
                 );
@@ -197,7 +344,11 @@ class TaskNotificationTransactionIntegrationTest {
     }
 
     private void setAuthenticatedUser(Fixture fixture) {
-        TeamOsPrincipal principal = new TeamOsPrincipal(fixture.actorId(), fixture.actorEmail(), null);
+        setAuthenticatedUser(fixture.actorId(), fixture.actorEmail());
+    }
+
+    private void setAuthenticatedUser(UUID userId, String email) {
+        TeamOsPrincipal principal = new TeamOsPrincipal(userId, email, null);
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
                 principal,
@@ -205,6 +356,23 @@ class TaskNotificationTransactionIntegrationTest {
                 principal.getAuthorities()
         ));
         SecurityContextHolder.setContext(context);
+    }
+
+    private static String destination(Fixture fixture, UUID recipientId) {
+        return "/topic/organizations/" + fixture.organizationId()
+                + "/users/" + recipientId + "/notifications";
+    }
+
+    private static TaskUpdateCommand assignmentUpdate(UUID assigneeId) {
+        return new TaskUpdateCommand(
+                false, null,
+                false, null,
+                false, null,
+                false, null,
+                false, null,
+                false, null,
+                true, assigneeId
+        );
     }
 
     private void deleteFixtures(Fixture fixture) {
