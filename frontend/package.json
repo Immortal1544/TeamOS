@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@stomp/stompjs": "^7.5.0",
     "@vitejs/plugin-react": "^5.0.4",
     "axios": "^1.13.2",
     "lucide-react": "^0.468.0",
@@ -26,4 +27,3 @@
     "vite": "^7.2.2"
   }
 }
-

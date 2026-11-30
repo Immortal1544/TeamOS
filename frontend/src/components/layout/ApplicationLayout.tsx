@@ -2,6 +2,7 @@ import { Outlet } from "react-router-dom";
 import { Header } from "./Header";
 import { Sidebar } from "./Sidebar";
 import { WorkspaceOverviewProvider } from "../../workspace/WorkspaceOverviewContext";
+import { NotificationRealtimeProvider } from "../../notifications/NotificationRealtimeProvider";
 
 function ApplicationFrame() {
   return (
@@ -18,5 +19,5 @@ function ApplicationFrame() {
 }
 
 export function ApplicationLayout() {
-  return <WorkspaceOverviewProvider><ApplicationFrame /></WorkspaceOverviewProvider>;
+  return <WorkspaceOverviewProvider><NotificationRealtimeProvider><ApplicationFrame /></NotificationRealtimeProvider></WorkspaceOverviewProvider>;
 }
