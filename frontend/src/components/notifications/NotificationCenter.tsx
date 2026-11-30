@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bell, Check, CheckCheck, ChevronDown, LoaderCircle, X } from "lucide-react";
 import { getErrorMessage } from "../../api/client";
 import { notificationsApi, type Notification } from "../../api/notifications";
+import { useNotificationRealtime } from "../../notifications/NotificationRealtimeProvider";
 
 const PAGE_SIZE = 20;
+const REALTIME_REFRESH_DEBOUNCE_MS = 200;
 
 interface NotificationState {
   organizationId: string | null;
@@ -38,6 +40,7 @@ const emptyState = (organizationId: string | null): NotificationState => ({
 });
 
 export function NotificationCenter({ organizationId }: { organizationId: string | null }) {
+  const { status: realtimeStatus, addNotificationListener } = useNotificationRealtime();
   const [state, setState] = useState(() => emptyState(organizationId));
   const [open, setOpen] = useState(false);
   const [openOrganizationId, setOpenOrganizationId] = useState<string | null>(null);
@@ -50,6 +53,8 @@ export function NotificationCenter({ organizationId }: { organizationId: string 
   const listGeneration = useRef(0);
   const countGeneration = useRef(0);
   const successfulMarkAllGeneration = useRef(0);
+  const realtimeRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRealtimeListRefresh = useRef(false);
 
   useLayoutEffect(() => {
     if (currentOrganizationId.current !== organizationId) {
@@ -65,6 +70,8 @@ export function NotificationCenter({ organizationId }: { organizationId: string 
     mounted.current = true;
     return () => {
       mounted.current = false;
+      clearRealtimeRefreshTimer();
+      pendingRealtimeListRefresh.current = false;
       organizationGeneration.current += 1;
       listGeneration.current += 1;
       countGeneration.current += 1;
@@ -75,6 +82,8 @@ export function NotificationCenter({ organizationId }: { organizationId: string 
   useEffect(() => {
     listGeneration.current += 1;
     countGeneration.current += 1;
+    clearRealtimeRefreshTimer();
+    pendingRealtimeListRefresh.current = false;
     if (!organizationId) {
       successfulMarkAllGeneration.current += 1;
       setState(emptyState(null));
@@ -91,10 +100,31 @@ export function NotificationCenter({ organizationId }: { organizationId: string 
     setOpenOrganizationId(null);
     openOrganizationRef.current = null;
     return () => {
+      clearRealtimeRefreshTimer();
+      pendingRealtimeListRefresh.current = false;
       listGeneration.current += 1;
       countGeneration.current += 1;
     };
   }, [organizationId]);
+
+  useEffect(() => {
+    if (!organizationId) return;
+    const listenerOrganizationGeneration = organizationGeneration.current;
+    return addNotificationListener(() => {
+      if (currentOrganizationId.current !== organizationId
+        || organizationGeneration.current !== listenerOrganizationGeneration) return;
+      scheduleRealtimeRefresh(organizationId);
+    });
+  }, [organizationId, addNotificationListener]);
+
+  useEffect(() => {
+    if (realtimeStatus === "connected" && organizationId) {
+      // This only schedules an authoritative REST refresh. On an organization
+      // switch, the status may still describe the previous transport scope;
+      // it is not evidence that the new STOMP subscription is established.
+      scheduleRealtimeRefresh(organizationId);
+    }
+  }, [realtimeStatus, organizationId]);
 
   useEffect(() => {
     if (!open || !organizationId || openOrganizationId !== organizationId) return;
@@ -145,6 +175,7 @@ export function NotificationCenter({ organizationId }: { organizationId: string 
 
   function closePanel(restoreFocus = false) {
     listGeneration.current += 1;
+    pendingRealtimeListRefresh.current = false;
     openOrganizationRef.current = null;
     setOpen(false);
     setOpenOrganizationId(null);
@@ -154,7 +185,34 @@ export function NotificationCenter({ organizationId }: { organizationId: string 
     if (restoreFocus) triggerRef.current?.focus();
   }
 
-  function refreshFirstPage(targetOrganizationId: string, afterMarkAll = false) {
+  function clearRealtimeRefreshTimer() {
+    if (realtimeRefreshTimer.current !== null) clearTimeout(realtimeRefreshTimer.current);
+    realtimeRefreshTimer.current = null;
+  }
+
+  function scheduleRealtimeRefresh(targetOrganizationId: string, refreshCount = true) {
+    clearRealtimeRefreshTimer();
+    const requestOrganizationGeneration = organizationGeneration.current;
+    const refreshList = openOrganizationRef.current === targetOrganizationId;
+    if (refreshList) pendingRealtimeListRefresh.current = true;
+    realtimeRefreshTimer.current = setTimeout(() => {
+      realtimeRefreshTimer.current = null;
+      if (!mounted.current || currentOrganizationId.current !== targetOrganizationId
+        || organizationGeneration.current !== requestOrganizationGeneration) return;
+
+      // Always honor the refresh intent. If a read mutation or another list
+      // request advances its generation during the debounce, starting these
+      // fresh REST requests now is safe: mutation handlers invalidate any
+      // responses that began before their successful write.
+      if (refreshCount) void refreshUnreadCount(targetOrganizationId);
+      if (refreshList && openOrganizationRef.current === targetOrganizationId) {
+        pendingRealtimeListRefresh.current = true;
+        refreshFirstPage(targetOrganizationId, false, true);
+      }
+    }, REALTIME_REFRESH_DEBOUNCE_MS);
+  }
+
+  function refreshFirstPage(targetOrganizationId: string, afterMarkAll = false, satisfiesRealtimeRefresh = false) {
     const requestGeneration = ++listGeneration.current;
     const requestOrganizationGeneration = organizationGeneration.current;
     setState((current) => current.organizationId === targetOrganizationId
@@ -168,6 +226,7 @@ export function NotificationCenter({ organizationId }: { organizationId: string 
         setState((current) => current.organizationId === targetOrganizationId
           ? { ...current, items: page.items, page: page.page, hasNext: page.hasNext, listLoading: false, moreLoading: false }
           : current);
+        if (satisfiesRealtimeRefresh) pendingRealtimeListRefresh.current = false;
       }
     }).catch((cause: unknown) => {
       if (mounted.current && currentOrganizationId.current === targetOrganizationId
@@ -184,6 +243,7 @@ export function NotificationCenter({ organizationId }: { organizationId: string 
                 : getErrorMessage(cause),
             }
           : current);
+        if (satisfiesRealtimeRefresh) pendingRealtimeListRefresh.current = false;
       }
     });
     return requestGeneration;
@@ -279,6 +339,11 @@ export function NotificationCenter({ organizationId }: { organizationId: string 
                 mutatingIds: withoutId(current.mutatingIds, notificationId),
               }
             : current);
+          if (pendingRealtimeListRefresh.current && openOrganizationRef.current === targetOrganizationId) {
+            // A successful read invalidated any realtime list request that
+            // started before it. Re-run the pending refresh after the write.
+            scheduleRealtimeRefresh(targetOrganizationId, false);
+          }
         } else {
           // A successful mark-all owns the newer list refresh. This older
           // mutation may settle, but cannot cancel or overwrite that refresh.
@@ -331,8 +396,11 @@ export function NotificationCenter({ organizationId }: { organizationId: string 
       ? { ...current, items: [], unreadCount: null, listLoading: false, moreLoading: false, countLoading: true, mutatingIds: new Set(), markingAll: false }
       : current);
     void refreshUnreadCount(targetOrganizationId);
-    if (openOrganizationRef.current !== targetOrganizationId) return;
-    refreshFirstPage(targetOrganizationId, true);
+    if (openOrganizationRef.current !== targetOrganizationId) {
+      pendingRealtimeListRefresh.current = false;
+      return;
+    }
+    refreshFirstPage(targetOrganizationId, true, pendingRealtimeListRefresh.current);
   }
 
   function closeAndRestoreFocus() {
