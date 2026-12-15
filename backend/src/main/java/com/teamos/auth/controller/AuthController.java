@@ -1,8 +1,10 @@
 package com.teamos.auth.controller;
 
 import com.teamos.auth.dto.AuthenticatedUserResponse;
+import com.teamos.auth.dto.ChangePasswordRequest;
 import com.teamos.auth.dto.CsrfTokenResponse;
 import com.teamos.auth.dto.LoginRequest;
+import com.teamos.auth.service.PasswordChangeService;
 import com.teamos.security.TeamOsPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -24,6 +26,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -35,15 +38,18 @@ public class AuthController {
     private final AuthenticationManager authenticationManager;
     private final SecurityContextRepository securityContextRepository;
     private final SessionAuthenticationStrategy sessionAuthenticationStrategy;
+    private final PasswordChangeService passwordChangeService;
 
     public AuthController(
             AuthenticationManager authenticationManager,
             SecurityContextRepository securityContextRepository,
-            SessionAuthenticationStrategy sessionAuthenticationStrategy
+            SessionAuthenticationStrategy sessionAuthenticationStrategy,
+            PasswordChangeService passwordChangeService
     ) {
         this.authenticationManager = authenticationManager;
         this.securityContextRepository = securityContextRepository;
         this.sessionAuthenticationStrategy = sessionAuthenticationStrategy;
+        this.passwordChangeService = passwordChangeService;
     }
 
     @GetMapping("/csrf")
@@ -83,6 +89,21 @@ public class AuthController {
             throw new AuthenticationServiceException("Authenticated principal is unavailable");
         }
         return toResponse(principal);
+    }
+
+    @PostMapping("/change-password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changePassword(
+            @Valid @RequestBody ChangePasswordRequest request,
+            @AuthenticationPrincipal TeamOsPrincipal principal,
+            HttpServletRequest servletRequest
+    ) {
+        passwordChangeService.changePassword(
+                principal.getUserId(),
+                request.currentPassword(),
+                request.newPassword(),
+                servletRequest.getSession().getId()
+        );
     }
 
     @ExceptionHandler(AuthenticationException.class)

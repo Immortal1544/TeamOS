@@ -1,0 +1,13 @@
+package com.teamos.membership.service;
+
+import java.time.Instant;
+import java.util.UUID;
+
+/** Immutable, non-sensitive handle for one claimed outbox attempt. */
+public record ClaimedInvitationEmailOutbox(
+        UUID outboxId,
+        UUID invitationId,
+        int attemptNumber,
+        Instant leaseExpiresAt
+) {
+}

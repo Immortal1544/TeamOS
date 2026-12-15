@@ -9,6 +9,7 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 public final class TeamOsPrincipal implements UserDetails, CredentialsContainer, Serializable {
@@ -30,6 +31,22 @@ public final class TeamOsPrincipal implements UserDetails, CredentialsContainer,
 
     public UUID getUserId() {
         return userId;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
+        if (!(other instanceof TeamOsPrincipal that)) {
+            return false;
+        }
+        return Objects.equals(userId, that.userId);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(userId);
     }
 
     public String getEmail() {

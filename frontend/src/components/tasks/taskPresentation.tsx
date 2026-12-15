@@ -22,7 +22,7 @@ export function PriorityBadge({ priority }: { priority: TaskPriority }) {
 }
 
 export function AssigneeLabel({ assigneeId }: { assigneeId: string | null }) {
-  return <span className="text-xs text-slate-400">{assigneeId ? `Assignee · ${assigneeId.slice(0, 8)}` : "Unassigned"}</span>;
+  return <span className="text-xs text-slate-400">{assigneeId ? "Assigned member" : "Unassigned"}</span>;
 }
 
 export function formatTaskDate(value: string | null) {

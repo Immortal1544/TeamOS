@@ -20,6 +20,29 @@ teamos:
   security:
     cors:
       allowed-origin: ${CORS_ALLOWED_ORIGIN:http://localhost:5173}
+  invitations:
+    encryption:
+      active-key-id: ${INVITATION_OUTBOX_ACTIVE_KEY_ID:}
+      active-key-base64: ${INVITATION_OUTBOX_ACTIVE_KEY_BASE64:}
+    email:
+      mode: ${INVITATION_EMAIL_MODE:DISABLED}
+      resend-api-key: ${RESEND_API_KEY:}
+      sender-email: ${INVITATION_EMAIL_SENDER_EMAIL:}
+      sender-name: ${INVITATION_EMAIL_SENDER_NAME:}
+      application-base-url: ${TEAMOS_APPLICATION_BASE_URL:http://localhost:5173}
+      approved-test-recipient: ${RESEND_TEST_RECIPIENT:delivered@resend.dev}
+      acceptance-path: ${INVITATION_ACCEPTANCE_PATH:/invitations/accept}
+      live-delivery-opt-in: ${INVITATION_EMAIL_LIVE_DELIVERY_OPT_IN:false}
+      acceptance-flow-enabled: ${INVITATION_ACCEPTANCE_FLOW_ENABLED:false}
+      connection-timeout-seconds: ${INVITATION_EMAIL_CONNECTION_TIMEOUT_SECONDS:3}
+      request-timeout-seconds: ${INVITATION_EMAIL_REQUEST_TIMEOUT_SECONDS:10}
+      worker-interval-millis: ${INVITATION_EMAIL_WORKER_INTERVAL_MILLIS:30000}
+      batch-size: ${INVITATION_EMAIL_BATCH_SIZE:5}
+      lease-duration-seconds: ${INVITATION_EMAIL_LEASE_DURATION_SECONDS:120}
+      maximum-attempts: ${INVITATION_EMAIL_MAXIMUM_ATTEMPTS:8}
+      initial-retry-backoff-seconds: ${INVITATION_EMAIL_INITIAL_RETRY_BACKOFF_SECONDS:30}
+      maximum-retry-backoff-seconds: ${INVITATION_EMAIL_MAXIMUM_RETRY_BACKOFF_SECONDS:900}
+      worker-enabled: ${INVITATION_EMAIL_WORKER_ENABLED:false}
 
 server:
   port: ${SERVER_PORT:8080}

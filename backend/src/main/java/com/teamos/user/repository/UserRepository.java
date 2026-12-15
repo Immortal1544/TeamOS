@@ -20,4 +20,11 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             where lower(u.email) = lower(:email)
             """)
     Optional<UserCredentialProjection> findCredentialsByEmail(@Param("email") String email);
+
+    @Query("""
+            select u.id as id, u.email as email, u.passwordHash as passwordHash
+            from User u
+            where u.id = :userId
+            """)
+    Optional<UserCredentialProjection> findCredentialsById(@Param("userId") UUID userId);
 }

@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { CalendarDays, Clock3, X } from "lucide-react";
 import type { Task, TaskPriority, TaskStatus, UpdateTaskRequest } from "../../api/tasks";
-import { AssigneeInput } from "./CreateTaskModal";
-import { formatTaskDate, STATUS_LABELS, TASK_PRIORITIES, TASK_STATUSES } from "./taskPresentation";
+import { AssigneeInput } from "./AssigneeInput";
+import { AssigneeLabel, formatTaskDate, STATUS_LABELS, TASK_PRIORITIES, TASK_STATUSES } from "./taskPresentation";
 import { useDialogAccessibility } from "./useDialogAccessibility";
 
 interface TaskConflict {
@@ -11,9 +11,10 @@ interface TaskConflict {
   error: string | null;
 }
 
-export function TaskDetailsPanel({ task, canAssign, saving, error, conflict, onClose, onSave, onReloadServer, onReapplyDraft, onRetryConflict }: {
+export function TaskDetailsPanel({ task, canAssign, organizationId, saving, error, conflict, onClose, onSave, onReloadServer, onReapplyDraft, onRetryConflict }: {
   task: Task;
   canAssign: boolean;
+  organizationId: string;
   saving: boolean;
   error: string | null;
   conflict: TaskConflict | null;
@@ -71,10 +72,6 @@ export function TaskDetailsPanel({ task, canAssign, saving, error, conflict, onC
     }
     if (description.length > 10_000) {
       setValidationError("Description must be 10,000 characters or fewer.");
-      return;
-    }
-    if (canAssign && assigneeId.trim() && !isUuid(assigneeId.trim())) {
-      setValidationError("Assignee must be a valid user UUID.");
       return;
     }
     const update: UpdateTaskRequest = {
@@ -139,8 +136,8 @@ export function TaskDetailsPanel({ task, canAssign, saving, error, conflict, onC
               <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-white outline-none focus:border-violet-500" />
             </label>
             {canAssign
-              ? <AssigneeInput value={assigneeId} onChange={setAssigneeId} />
-              : <p className="text-sm text-slate-400">Assignee: {task.assigneeId ?? "Unassigned"}. Only organization admins can change assignment.</p>}
+              ? <AssigneeInput key={organizationId} organizationId={organizationId} value={assigneeId} onChange={setAssigneeId} disabled={saving} />
+              : <div className="space-y-1"><AssigneeLabel assigneeId={task.assigneeId} /><p className="text-xs text-slate-500">Only organization admins can change assignment.</p></div>}
             <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Metadata</h3>
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
@@ -171,6 +168,3 @@ function formatDateTime(value: string) {
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
-function isUuid(value: string) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
-}

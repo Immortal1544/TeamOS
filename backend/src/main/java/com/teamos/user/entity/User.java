@@ -44,4 +44,8 @@ public class User extends AuditableEntity {
         return email;
     }
 
+    public void changePasswordHash(String passwordHash) {
+        this.passwordHash = Objects.requireNonNull(passwordHash, "Password hash must not be null");
+    }
+
 }

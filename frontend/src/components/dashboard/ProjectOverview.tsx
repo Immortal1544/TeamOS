@@ -1,23 +1,66 @@
-import { FolderKanban, Layers3 } from "lucide-react";
-import type { ReactNode } from "react";
+import { FolderKanban, Layers3, Plus } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import type { CreateProjectRequest } from "../../api/projects";
 import { useOrganization } from "../../organization/OrganizationContext";
 import { useWorkspaceOverview } from "../../workspace/WorkspaceOverviewContext";
+import { CreateProjectModal } from "./CreateProjectModal";
+
+interface ProjectDialogTarget {
+  organizationId: string;
+  workspaceId: string;
+}
 
 export function ProjectOverview({ workspaceId }: { workspaceId?: string }) {
   const { activeOrganization } = useOrganization();
-  const { workspaces, projectsByWorkspace, status, error } = useWorkspaceOverview();
+  const { workspaces, projectsByWorkspace, status, error, createProject } = useWorkspaceOverview();
+  const [dialogTarget, setDialogTarget] = useState<ProjectDialogTarget | null>(null);
+  const dialogTargetRef = useRef<ProjectDialogTarget | null>(null);
+  const returnFocusToRef = useRef<HTMLElement | null>(null);
+  const canManageProjects = activeOrganization?.role === "OWNER" || activeOrganization?.role === "ADMIN";
+
+  const visibleWorkspaces = workspaceId
+    ? workspaces.filter((workspace) => workspace.id === workspaceId)
+    : workspaces;
+  const isTargetCurrent = useCallback((target: ProjectDialogTarget) =>
+    activeOrganization?.id === target.organizationId
+    && canManageProjects
+    && (!workspaceId || workspaceId === target.workspaceId)
+    && workspaces.some((workspace) => workspace.id === target.workspaceId),
+  [activeOrganization?.id, canManageProjects, workspaceId, workspaces]);
+
+  useEffect(() => {
+    if (dialogTarget && !isTargetCurrent(dialogTarget)) {
+      dialogTargetRef.current = null;
+      returnFocusToRef.current = null;
+      setDialogTarget(null);
+    }
+  }, [isTargetCurrent, dialogTarget]);
+
+  const dialogIsOpen = !!dialogTarget && isTargetCurrent(dialogTarget);
 
   if (!activeOrganization) return <EmptyState message="Select an organization to view its projects." />;
   if (status === "loading") return <InfoState>Loading workspaces and projects…</InfoState>;
   if (status === "error") return <InfoState error>{error}</InfoState>;
   if (workspaces.length === 0) return <EmptyState message="This organization has no workspaces yet." />;
 
-  const visibleWorkspaces = workspaceId
-    ? workspaces.filter((workspace) => workspace.id === workspaceId)
-    : workspaces;
   if (workspaceId && visibleWorkspaces.length === 0) {
     return <InfoState error>That workspace is not available in the active organization.</InfoState>;
+  }
+
+  function closeDialog(target: ProjectDialogTarget) {
+    if (dialogTargetRef.current?.organizationId !== target.organizationId
+      || dialogTargetRef.current.workspaceId !== target.workspaceId) return;
+    dialogTargetRef.current = null;
+    returnFocusToRef.current = null;
+    setDialogTarget(null);
+  }
+
+  async function submitProject(target: ProjectDialogTarget, request: CreateProjectRequest) {
+    if (!isTargetCurrent(target)) {
+      throw new Error("The organization or workspace changed. Reopen the form in the current workspace.");
+    }
+    return createProject(target.organizationId, target.workspaceId, request);
   }
 
   return (
@@ -39,7 +82,22 @@ export function ProjectOverview({ workspaceId }: { workspaceId?: string }) {
                   <Layers3 className="h-4 w-4 shrink-0 text-cyan-400" />
                   <Link to={`/app/workspaces/${workspace.id}`} className="truncate hover:text-cyan-300">{workspace.name}</Link>
                 </h2>
-                <span className="shrink-0 text-xs text-slate-500">{projects.length} {projects.length === 1 ? "project" : "projects"}</span>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="text-xs text-slate-500">{projects.length} {projects.length === 1 ? "project" : "projects"}</span>
+                  {canManageProjects && <button
+                    type="button"
+                    onClick={(event) => {
+                      const target = { organizationId: activeOrganization.id, workspaceId: workspace.id };
+                      returnFocusToRef.current = event.currentTarget;
+                      dialogTargetRef.current = target;
+                      setDialogTarget(target);
+                    }}
+                    aria-label={`Create project in ${workspace.name}`}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-violet-300 transition hover:border-violet-500/50 hover:bg-slate-800 hover:text-violet-200"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Create project
+                  </button>}
+                </div>
               </header>
               {projects.length === 0 ? (
                 <p className="px-5 py-6 text-sm text-slate-500">No projects in this workspace yet.</p>
@@ -60,6 +118,12 @@ export function ProjectOverview({ workspaceId }: { workspaceId?: string }) {
           );
         })}
       </div>
+      {dialogIsOpen && dialogTarget && <CreateProjectModal
+        key={`${dialogTarget.organizationId}/${dialogTarget.workspaceId}`}
+        onClose={() => closeDialog(dialogTarget)}
+        onCreate={(request) => submitProject(dialogTarget, request)}
+        returnFocusTo={returnFocusToRef.current}
+      />}
     </section>
   );
 }

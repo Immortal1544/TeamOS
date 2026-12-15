@@ -214,6 +214,7 @@ export function ProjectTasksPage({ workspaceId, projectId }: { workspaceId: stri
 
       {createDialogScope !== null && createDialogScope === scopeKey && <CreateTaskModal
         canAssign={canManage}
+        organizationId={activeOrganization.id}
         position={nextTaskPosition(tasks)}
         returnFocusTo={createTrigger.current}
         onClose={() => setCreateDialogScope(null)}
@@ -222,6 +223,7 @@ export function ProjectTasksPage({ workspaceId, projectId }: { workspaceId: stri
       {selectedTask && <TaskDetailsPanel
         task={selectedTask}
         canAssign={canManage}
+        organizationId={activeOrganization.id}
         saving={updatingIds.has(selectedTask.id)}
         error={conflictState?.taskId === selectedTask.id ? null : actionError}
         conflict={conflictState?.taskId === selectedTask.id ? conflictState : null}

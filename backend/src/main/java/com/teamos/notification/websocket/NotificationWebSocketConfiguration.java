@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.Message;
+import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.security.authorization.AuthorizationManager;
@@ -20,17 +21,30 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 public class NotificationWebSocketConfiguration implements WebSocketMessageBrokerConfigurer {
 
     private final String allowedOrigin;
+    private final NotificationMembershipOutboundAuthorizationInterceptor
+            notificationMembershipOutboundAuthorizationInterceptor;
 
     public NotificationWebSocketConfiguration(
-            @Value("${teamos.security.cors.allowed-origin}") String allowedOrigin
+            @Value("${teamos.security.cors.allowed-origin}") String allowedOrigin,
+            NotificationMembershipOutboundAuthorizationInterceptor
+                    notificationMembershipOutboundAuthorizationInterceptor
     ) {
         this.allowedOrigin = allowedOrigin;
+        this.notificationMembershipOutboundAuthorizationInterceptor =
+                notificationMembershipOutboundAuthorizationInterceptor;
     }
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
         registry.enableSimpleBroker("/topic");
         registry.setApplicationDestinationPrefixes("/app");
+    }
+
+    @Override
+    public void configureClientOutboundChannel(
+            ChannelRegistration registration
+    ) {
+        registration.interceptors(notificationMembershipOutboundAuthorizationInterceptor);
     }
 
     @Override

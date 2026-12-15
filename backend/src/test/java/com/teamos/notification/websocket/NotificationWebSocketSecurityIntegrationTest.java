@@ -4,6 +4,7 @@ import com.teamos.config.PostgreSqlTestContainerConfiguration;
 import com.teamos.membership.entity.Membership;
 import com.teamos.membership.entity.MembershipStatus;
 import com.teamos.organization.entity.Organization;
+import com.teamos.organization.entity.OrganizationStatus;
 import com.teamos.security.TeamOsPrincipal;
 import com.teamos.user.entity.User;
 import jakarta.persistence.EntityManager;
@@ -17,6 +18,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.MessagingException;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageBuilder;
@@ -34,7 +36,10 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
 
 @SpringBootTest
 @Import(PostgreSqlTestContainerConfiguration.class)
@@ -44,16 +49,19 @@ class NotificationWebSocketSecurityIntegrationTest {
     private final MessageChannel clientInboundChannel;
     private final EntityManager entityManager;
     private final CsrfTokenRepository csrfTokenRepository;
+    private final NotificationMembershipOutboundAuthorizationInterceptor outboundAuthorization;
 
     @Autowired
     NotificationWebSocketSecurityIntegrationTest(
             @Qualifier("clientInboundChannel") MessageChannel clientInboundChannel,
             EntityManager entityManager,
-            CsrfTokenRepository csrfTokenRepository
+            CsrfTokenRepository csrfTokenRepository,
+            NotificationMembershipOutboundAuthorizationInterceptor outboundAuthorization
     ) {
         this.clientInboundChannel = clientInboundChannel;
         this.entityManager = entityManager;
         this.csrfTokenRepository = csrfTokenRepository;
+        this.outboundAuthorization = outboundAuthorization;
     }
 
     @BeforeEach
@@ -147,6 +155,32 @@ class NotificationWebSocketSecurityIntegrationTest {
     }
 
     @Test
+    void rejectsSubscriptionsAndOutboundNotificationsForInactiveOrganizations() {
+        for (OrganizationStatus status : new OrganizationStatus[]{
+                OrganizationStatus.SUSPENDED,
+                OrganizationStatus.ARCHIVED
+        }) {
+            TestOrganization organization = createOrganization(
+                    MembershipStatus.ACTIVE,
+                    true,
+                    status
+            );
+            String destination = destination(organization.organizationId(), organization.userId());
+
+            assertThrows(MessagingException.class, () -> clientInboundChannel.send(stompMessage(
+                    StompCommand.SUBSCRIBE,
+                    authenticated(organization.userId()),
+                    destination,
+                    null
+            )));
+            assertNull(outboundAuthorization.preSend(
+                    notificationMessage(destination),
+                    mock(MessageChannel.class)
+            ));
+        }
+    }
+
+    @Test
     void rejectsClientSendAndUnsupportedOrMalformedDestinations() {
         TestOrganization organization = createOrganization(MembershipStatus.ACTIVE, true);
         Authentication authentication = authenticated(organization.userId());
@@ -179,6 +213,25 @@ class NotificationWebSocketSecurityIntegrationTest {
                 null,
                 null
         )));
+    }
+
+    @Test
+    void outboundNotificationsStopAfterTheRecipientLosesOrganizationMembership() {
+        TestOrganization organization = createOrganization(MembershipStatus.ACTIVE, true);
+        Message<?> notification = notificationMessage(
+                destination(organization.organizationId(), organization.userId())
+        );
+
+        assertNotNull(outboundAuthorization.preSend(notification, mock(MessageChannel.class)));
+        entityManager.createQuery("delete from Membership membership "
+                        + "where membership.user.id = :userId "
+                        + "and membership.organization.id = :organizationId")
+                .setParameter("userId", organization.userId())
+                .setParameter("organizationId", organization.organizationId())
+                .executeUpdate();
+        entityManager.flush();
+
+        assertNull(outboundAuthorization.preSend(notification, mock(MessageChannel.class)));
     }
 
     private CsrfState newCsrfToken() {
@@ -222,9 +275,26 @@ class NotificationWebSocketSecurityIntegrationTest {
         return MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
     }
 
+    private static Message<?> notificationMessage(String destination) {
+        var headers = org.springframework.messaging.simp.SimpMessageHeaderAccessor.create(
+                SimpMessageType.MESSAGE
+        );
+        headers.setDestination(destination);
+        headers.setLeaveMutable(true);
+        return MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders());
+    }
+
     private TestOrganization createOrganization(
             MembershipStatus membershipStatus,
             boolean addMembership
+    ) {
+        return createOrganization(membershipStatus, addMembership, OrganizationStatus.ACTIVE);
+    }
+
+    private TestOrganization createOrganization(
+            MembershipStatus membershipStatus,
+            boolean addMembership,
+            OrganizationStatus organizationStatus
     ) {
         String suffix = UUID.randomUUID().toString();
         User user = BeanUtils.instantiateClass(User.class);
@@ -234,6 +304,7 @@ class NotificationWebSocketSecurityIntegrationTest {
                 "WebSocket test " + suffix,
                 "websocket-test-" + suffix
         );
+        ReflectionTestUtils.setField(organization, "status", organizationStatus);
         entityManager.persist(user);
         entityManager.persist(organization);
         if (addMembership) {

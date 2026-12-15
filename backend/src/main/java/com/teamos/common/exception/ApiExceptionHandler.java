@@ -1,11 +1,14 @@
 package com.teamos.common.exception;
 
 import com.teamos.activity.exception.InvalidActivityPaginationException;
+import com.teamos.membership.exception.InvalidInvitationRegistrationException;
+import com.teamos.membership.exception.MembershipConflictException;
 import com.teamos.notification.exception.InvalidNotificationPaginationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -25,6 +28,23 @@ public class ApiExceptionHandler {
     @ExceptionHandler(TenantResourceNotFoundException.class)
     public ResponseEntity<ProblemDetail> handleTenantResourceNotFound() {
         return problem(HttpStatus.NOT_FOUND, "Resource not found");
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ProblemDetail> handleMalformedRequestBody() {
+        return problem(HttpStatus.BAD_REQUEST, "Malformed request body");
+    }
+
+    @ExceptionHandler(InvalidInvitationRegistrationException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidInvitationRegistration() {
+        return problem(HttpStatus.BAD_REQUEST, "Invitation registration details are invalid");
+    }
+
+    @ExceptionHandler(MembershipConflictException.class)
+    public ResponseEntity<ProblemDetail> handleMembershipConflict(
+            MembershipConflictException exception
+    ) {
+        return problem(HttpStatus.CONFLICT, exception.getMessage());
     }
 
     @ExceptionHandler(OptimisticLockingFailureException.class)

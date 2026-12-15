@@ -2,9 +2,11 @@ package com.teamos.membership.service;
 
 import com.teamos.membership.entity.Membership;
 import com.teamos.membership.entity.MembershipStatus;
+import com.teamos.membership.repository.InvitationEmailOutboxRepository;
 import com.teamos.membership.repository.MembershipRepository;
 import com.teamos.organization.entity.OrganizationStatus;
 import com.teamos.security.CurrentUserProvider;
+import com.teamos.user.service.UserService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -30,7 +32,16 @@ class MembershipServiceTest {
     private MembershipRepository membershipRepository;
 
     @Mock
+    private InvitationEmailOutboxRepository outboxRepository;
+
+    @Mock
     private CurrentUserProvider currentUserProvider;
+
+    @Mock
+    private MembershipAuthorizationService authorizationService;
+
+    @Mock
+    private UserService userService;
 
     @InjectMocks
     private MembershipService membershipService;

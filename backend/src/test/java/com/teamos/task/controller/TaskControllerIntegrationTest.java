@@ -220,6 +220,53 @@ class TaskControllerIntegrationTest {
     }
 
     @Test
+    void memberCannotCreateAssignOrReassignTasksThroughTheApi() throws Exception {
+        TestData data = createTestData(
+                MembershipRole.MEMBER,
+                MembershipStatus.ACTIVE,
+                OrganizationStatus.ACTIVE
+        );
+        User existingAssignee = createActiveMember(data.organization(), "existing-assignee-" + UUID.randomUUID());
+        User replacementAssignee = createActiveMember(data.organization(), "replacement-assignee-" + UUID.randomUUID());
+        Task existingTask = taskRepository.findById(data.taskId()).orElseThrow();
+        existingTask.assignTo(existingAssignee);
+        entityManager.flush();
+
+        MockHttpSession session = authenticatedSession(data.userId());
+        String basePath = basePath(data.organizationId(), data.workspaceId(), data.projectId());
+
+        mockMvc.perform(post(basePath)
+                        .session(session)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("title", "Member task", "position", 1))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch(basePath + "/{taskId}", data.taskId())
+                        .session(session)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("assigneeId", replacementAssignee.getId().toString()))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch(basePath + "/{taskId}", data.taskId())
+                        .session(session)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"assigneeId\":null}"))
+                .andExpect(status().isForbidden());
+
+        entityManager.flush();
+        entityManager.clear();
+        assertEquals(existingAssignee.getId(),
+                taskRepository.findById(data.taskId()).orElseThrow().getAssignee().getId());
+        assertEquals(1, taskRepository
+                .findAllByProjectIdAndProjectWorkspaceIdAndProjectWorkspaceOrganizationIdOrderByPositionAscIdAsc(
+                        data.projectId(), data.workspaceId(), data.organizationId())
+                .size());
+    }
+
+    @Test
     void assignmentRequiresAnActiveMembershipInTheSameOrganization() throws Exception {
         TestData data = createTestData(
                 MembershipRole.OWNER,

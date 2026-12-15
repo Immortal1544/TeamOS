@@ -2,7 +2,7 @@
 
 TeamOS is an AI-powered operating system for teams. The repository is organized
 as a modular monolith with independently runnable frontend and backend
-applications.
+applications. 
 
 ## Technology
 
@@ -53,6 +53,35 @@ The backend allows one credentialed frontend origin, defaulting to Vite's
 frontend. Session cookies are `HttpOnly`, `SameSite=Lax`, and secure by default.
 For local HTTP development only, set `$env:SESSION_COOKIE_SECURE = "false"`;
 keep it enabled in HTTPS environments.
+
+### Invitation email delivery
+
+Invitation delivery is disabled by default. The worker also defaults to
+disabled; no provider request is made unless `INVITATION_EMAIL_WORKER_ENABLED`
+is explicitly enabled with a valid delivery mode and configuration. `RESEND_TEST`
+always sends to the fixed Resend test recipient `delivered@resend.dev`, never
+the invitee. Live delivery additionally requires
+`INVITATION_EMAIL_LIVE_DELIVERY_OPT_IN=true` and
+`INVITATION_ACCEPTANCE_FLOW_ENABLED=true`. Do not enable live delivery until the
+invitation acceptance API and frontend route exist and are verified.
+
+Select `INVITATION_EMAIL_MODE=RESEND_TEST` for non-live delivery.
+Configure `RESEND_API_KEY`, `INVITATION_EMAIL_SENDER_EMAIL`,
+`INVITATION_EMAIL_SENDER_NAME`, and `TEAMOS_APPLICATION_BASE_URL` through the
+deployment environment or secret manager. Other bounded settings use
+`INVITATION_EMAIL_WORKER_ENABLED`,
+`INVITATION_EMAIL_CONNECTION_TIMEOUT_SECONDS`,
+`INVITATION_EMAIL_REQUEST_TIMEOUT_SECONDS`,
+`INVITATION_EMAIL_WORKER_INTERVAL_MILLIS`,
+`INVITATION_EMAIL_BATCH_SIZE`, `INVITATION_EMAIL_LEASE_DURATION_SECONDS`,
+`INVITATION_EMAIL_MAXIMUM_ATTEMPTS`,
+`INVITATION_EMAIL_INITIAL_RETRY_BACKOFF_SECONDS`, and
+`INVITATION_EMAIL_MAXIMUM_RETRY_BACKOFF_SECONDS`.
+
+The outbox uses a stable Resend idempotency key per record and reuses the same
+payload for retries. Resend's idempotency retention is limited to 24 hours, so
+an ambiguous provider acceptance followed by a delayed retry after that window
+can result in a duplicate email; delivery is at-least-once, not exactly-once.
 
 ## Run the applications
 

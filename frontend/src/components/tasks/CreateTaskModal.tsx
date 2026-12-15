@@ -4,11 +4,13 @@ import type { CreateTaskRequest, TaskPriority } from "../../api/tasks";
 import { getErrorMessage } from "../../api/client";
 import { TASK_PRIORITIES } from "./taskPresentation";
 import { useDialogAccessibility } from "./useDialogAccessibility";
+import { AssigneeInput } from "./AssigneeInput";
 
-export function CreateTaskModal({ onClose, onCreate, canAssign, position, returnFocusTo }: {
+export function CreateTaskModal({ onClose, onCreate, canAssign, organizationId, position, returnFocusTo }: {
   onClose(): void;
   onCreate(request: CreateTaskRequest): Promise<void>;
   canAssign: boolean;
+  organizationId: string;
   position: number;
   returnFocusTo: HTMLElement | null;
 }) {
@@ -32,11 +34,6 @@ export function CreateTaskModal({ onClose, onCreate, canAssign, position, return
       setError("Description must be 10,000 characters or fewer.");
       return;
     }
-    if (canAssign && assigneeId.trim() && !isUuid(assigneeId.trim())) {
-      setError("Assignee must be a valid user UUID.");
-      return;
-    }
-
     setSaving(true);
     setError(null);
     try {
@@ -80,7 +77,7 @@ export function CreateTaskModal({ onClose, onCreate, canAssign, position, return
               <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white outline-none focus:border-violet-500" />
             </label>
           </div>
-          {canAssign && <AssigneeInput value={assigneeId} onChange={setAssigneeId} />}
+          {canAssign && <AssigneeInput key={organizationId} organizationId={organizationId} value={assigneeId} onChange={setAssigneeId} disabled={saving} />}
           <footer className="flex justify-end gap-3 border-t border-slate-800 pt-5">
             <button type="button" onClick={onClose} disabled={saving} className="rounded-lg px-4 py-2.5 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-50">Cancel</button>
             <button disabled={saving} className="rounded-lg bg-violet-500 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-950/30 transition hover:bg-violet-400 disabled:opacity-60">{saving ? "Creating…" : "Create task"}</button>
@@ -89,17 +86,4 @@ export function CreateTaskModal({ onClose, onCreate, canAssign, position, return
       </section>
     </div>
   );
-}
-
-export function AssigneeInput({ value, onChange, disabled = false }: { value: string; onChange(value: string): void; disabled?: boolean }) {
-  return (
-    <label className="block text-sm font-medium text-slate-300">Assignee user ID
-      <input disabled={disabled} value={value} onChange={(event) => onChange(event.target.value)} placeholder="Optional UUID" className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-500 disabled:opacity-50" />
-      <span className="mt-1 block text-xs font-normal text-slate-500">Enter a member UUID. Leave blank for unassigned.</span>
-    </label>
-  );
-}
-
-function isUuid(value: string) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }

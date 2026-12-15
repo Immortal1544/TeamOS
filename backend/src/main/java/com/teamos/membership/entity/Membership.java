@@ -58,6 +58,18 @@ public class Membership extends AuditableEntity {
         return membership;
     }
 
+    public static Membership createMember(User user, Organization organization) {
+        Membership membership = new Membership();
+        membership.user = Objects.requireNonNull(user, "User must not be null");
+        membership.organization = Objects.requireNonNull(
+                organization,
+                "Organization must not be null"
+        );
+        membership.role = MembershipRole.MEMBER;
+        membership.status = MembershipStatus.ACTIVE;
+        return membership;
+    }
+
     public UUID getId() {
         return id;
     }
@@ -76,6 +88,10 @@ public class Membership extends AuditableEntity {
 
     public MembershipStatus getStatus() {
         return status;
+    }
+
+    public void changeRole(MembershipRole role) {
+        this.role = Objects.requireNonNull(role, "Membership role must not be null");
     }
 
 }

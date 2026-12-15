@@ -8,6 +8,9 @@ import com.teamos.organization.entity.Organization;
 import com.teamos.organization.entity.OrganizationStatus;
 import com.teamos.organization.repository.OrganizationRepository;
 import com.teamos.security.CurrentUserProvider;
+import com.teamos.user.entity.User;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -25,6 +28,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -40,6 +44,9 @@ class MembershipAuthorizationServiceTest {
 
     @Mock
     private OrganizationRepository organizationRepository;
+
+    @Mock
+    private EntityManager entityManager;
 
     @InjectMocks
     private MembershipAuthorizationService authorizationService;
@@ -273,6 +280,39 @@ class MembershipAuthorizationServiceTest {
                         OrganizationPermission.MANAGE_RESOURCES
                 )
         );
+    }
+
+    @Test
+    void refreshesLockedMembershipBeforeCheckingCurrentManagePermission() {
+        Membership membership = mock(Membership.class);
+        Organization organization = mock(Organization.class);
+        User user = mock(User.class);
+        when(membershipRepository.findByUserIdAndOrganizationIdForUpdate(userId, organizationId))
+                .thenReturn(Optional.of(membership));
+        when(membership.getUser()).thenReturn(user);
+        when(user.getId()).thenReturn(userId);
+        when(membership.getOrganization()).thenReturn(organization);
+        when(organization.getId()).thenReturn(organizationId);
+        when(organization.getStatus()).thenReturn(OrganizationStatus.ACTIVE);
+        when(membership.getStatus()).thenReturn(MembershipStatus.ACTIVE);
+        when(membership.getRole()).thenReturn(MembershipRole.MEMBER);
+        when(organizationRepository.findById(organizationId)).thenReturn(Optional.of(organization));
+
+        Membership locked = authorizationService.lockCurrentMembership(organizationId);
+
+        assertThrows(AccessDeniedException.class, () ->
+                authorizationService.refreshAndRequirePermissionForLockedMembership(
+                        locked,
+                        organizationId,
+                        OrganizationPermission.MANAGE_MEMBERS
+                )
+        );
+
+        var ordered = inOrder(entityManager, membershipRepository, membership);
+        ordered.verify(membershipRepository)
+                .findByUserIdAndOrganizationIdForUpdate(userId, organizationId);
+        ordered.verify(entityManager).refresh(membership, LockModeType.PESSIMISTIC_WRITE);
+        ordered.verify(membership).getRole();
     }
 
     private void prepareOrganization(

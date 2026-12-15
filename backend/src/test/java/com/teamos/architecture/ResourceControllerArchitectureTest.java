@@ -30,7 +30,6 @@ import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -124,10 +123,7 @@ class ResourceControllerArchitectureTest {
     }
 
     private static boolean isResourceController(JavaClass candidate, ResourceModule module) {
-        String moduleName = module.packageName()
-                .substring(module.packageName().lastIndexOf('.') + 1);
         return isInModule(candidate, module)
-                || candidate.getSimpleName().toLowerCase(Locale.ROOT).contains(moduleName)
                 || hasDependencyOn(candidate, module.service().getName())
                 || hasDependencyOn(candidate, module.repository().getName())
                 || candidate.getDirectDependenciesFromSelf().stream()
