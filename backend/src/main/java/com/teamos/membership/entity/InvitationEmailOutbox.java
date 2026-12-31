@@ -39,6 +39,12 @@ public class InvitationEmailOutbox extends AuditableEntity {
     @Column(name = "attempt_count", nullable = false)
     private int attemptCount;
 
+    @Column(name = "attempts_in_delivery_generation", nullable = false)
+    private int attemptsInDeliveryGeneration;
+
+    @Column(name = "delivery_generation", nullable = false)
+    private int deliveryGeneration;
+
     @Column(name = "next_attempt_at", nullable = false)
     private Instant nextAttemptAt;
 
@@ -171,6 +177,7 @@ public class InvitationEmailOutbox extends AuditableEntity {
             throw new IllegalArgumentException("Lease expiration must be in the future");
         }
         attemptCount = Math.incrementExact(attemptCount);
+        attemptsInDeliveryGeneration = Math.incrementExact(attemptsInDeliveryGeneration);
         status = InvitationEmailOutboxStatus.PROCESSING;
         leaseExpiresAt = newLeaseExpiresAt;
         return leaseExpiresAt;
@@ -188,7 +195,7 @@ public class InvitationEmailOutbox extends AuditableEntity {
             return false;
         }
         leaseExpiresAt = null;
-        if (attemptCount >= maximumAttempts) {
+        if (attemptsInDeliveryGeneration >= maximumAttempts) {
             status = InvitationEmailOutboxStatus.FAILED;
         } else {
             status = InvitationEmailOutboxStatus.RETRY;
@@ -241,7 +248,7 @@ public class InvitationEmailOutbox extends AuditableEntity {
             return false;
         }
         leaseExpiresAt = null;
-        if (attemptCount >= maximumAttempts) {
+        if (attemptsInDeliveryGeneration >= maximumAttempts) {
             status = InvitationEmailOutboxStatus.FAILED;
         } else {
             if (!retryAt.isAfter(now)) {
@@ -290,5 +297,29 @@ public class InvitationEmailOutbox extends AuditableEntity {
             return false;
         }
         return cancelDelivery();
+    }
+
+    public boolean queueManualResend(Instant now) {
+        Objects.requireNonNull(now, "Resend time must not be null");
+        if (status != InvitationEmailOutboxStatus.FAILED) {
+            return false;
+        }
+        if (tokenCiphertext == null || encryptionNonce == null || encryptionKeyId == null) {
+            throw new IllegalStateException("Failed outbox record has no encrypted invitation token");
+        }
+        deliveryGeneration = Math.incrementExact(deliveryGeneration);
+        attemptsInDeliveryGeneration = 0;
+        nextAttemptAt = now;
+        providerMessageId = null;
+        status = InvitationEmailOutboxStatus.QUEUED;
+        return true;
+    }
+
+    public int getDeliveryGeneration() {
+        return deliveryGeneration;
+    }
+
+    public int getAttemptsInDeliveryGeneration() {
+        return attemptsInDeliveryGeneration;
     }
 }

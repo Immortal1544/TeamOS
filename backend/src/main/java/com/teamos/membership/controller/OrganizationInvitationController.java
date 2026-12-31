@@ -54,4 +54,13 @@ public class OrganizationInvitationController {
         }
         return ResponseEntity.noContent().build();
     }
+
+    @PostMapping("/{invitationId}/resend")
+    public ResponseEntity<OrganizationInvitationResponse> resendFailedInvitation(
+            @PathVariable UUID organizationId,
+            @PathVariable UUID invitationId
+    ) {
+        return ResponseEntity.accepted()
+                .body(invitationService.resendFailedInvitation(organizationId, invitationId));
+    }
 }

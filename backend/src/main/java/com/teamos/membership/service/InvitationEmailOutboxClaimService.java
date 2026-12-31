@@ -47,7 +47,8 @@ public class InvitationEmailOutboxClaimService {
                             outbox.getId(),
                             outbox.getInvitationId(),
                             outbox.getAttemptCount(),
-                            lease
+                            lease,
+                            outbox.getDeliveryGeneration()
                     );
                 })
                 .toList();

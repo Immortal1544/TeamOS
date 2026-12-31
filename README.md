@@ -82,6 +82,13 @@ The outbox uses a stable Resend idempotency key per record and reuses the same
 payload for retries. Resend's idempotency retention is limited to 24 hours, so
 an ambiguous provider acceptance followed by a delayed retry after that window
 can result in a duplicate email; delivery is at-least-once, not exactly-once.
+Organization managers can manually queue a resend with
+`POST /api/v1/organizations/{organizationId}/invitations/{invitationId}/resend`
+only when the invitation is still pending and unexpired and its latest delivery
+is `FAILED`. A resend reuses the encrypted token and starts a new delivery
+generation with a distinct idempotency key; because the provider may have
+accepted an earlier ambiguous request, manually resending can result in a
+duplicate email.
 
 ## Run the applications
 

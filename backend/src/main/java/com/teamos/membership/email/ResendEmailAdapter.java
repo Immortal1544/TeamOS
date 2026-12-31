@@ -36,8 +36,15 @@ public class ResendEmailAdapter {
     }
 
     public String send(ResendEmailRequest request, UUID outboxId) {
+        return send(request, outboxId, 0);
+    }
+
+    public String send(ResendEmailRequest request, UUID outboxId, int deliveryGeneration) {
         Objects.requireNonNull(request, "Email request must not be null");
         Objects.requireNonNull(outboxId, "Outbox ID must not be null");
+        if (deliveryGeneration < 0) {
+            throw new IllegalArgumentException("Delivery generation must not be negative");
+        }
 
         try {
             return restClient.post()
@@ -48,7 +55,7 @@ public class ResendEmailAdapter {
                             "Bearer " + properties.getResendApiKey()
                     )
                     .header(HttpHeaders.USER_AGENT, USER_AGENT)
-                    .header("Idempotency-Key", idempotencyKey(outboxId))
+                    .header("Idempotency-Key", idempotencyKey(outboxId, deliveryGeneration))
                     .body(request)
                     .exchange((httpRequest, response) -> readResponse(response));
 
@@ -67,6 +74,15 @@ public class ResendEmailAdapter {
 
     static String idempotencyKey(UUID outboxId) {
         return IDEMPOTENCY_PREFIX + outboxId;
+    }
+
+    static String idempotencyKey(UUID outboxId, int deliveryGeneration) {
+        if (deliveryGeneration < 0) {
+            throw new IllegalArgumentException("Delivery generation must not be negative");
+        }
+        return deliveryGeneration == 0
+                ? idempotencyKey(outboxId)
+                : idempotencyKey(outboxId) + "/resend/" + deliveryGeneration;
     }
 
     private String readResponse(ClientHttpResponse response) throws IOException {

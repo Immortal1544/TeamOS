@@ -60,6 +60,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -234,6 +235,120 @@ class OrganizationInvitationControllerIntegrationTest {
                         .session(authenticatedSession(fixture.actorId()))
                         .with(csrf()))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void ownerAndAdminCanQueueResendForFailedInvitationWithoutReplacingItsToken()
+            throws Exception {
+        for (MembershipRole role : new MembershipRole[]{MembershipRole.OWNER, MembershipRole.ADMIN}) {
+            Fixture fixture = createFixture(role);
+            InvitationFixture invitation = createInvitationWithOutbox(
+                    fixture,
+                    "resend-" + UUID.randomUUID() + "@example.com",
+                    Instant.now().plusSeconds(3600)
+            );
+            markOutboxFailed(invitation.invitationId());
+            byte[] encryptedTokenBefore = readOutboxState(invitation.invitationId()).tokenCiphertext();
+            String resendPath = invitationPath(fixture.organizationId())
+                    + "/" + invitation.invitationId() + "/resend";
+
+            mockMvc.perform(post(resendPath)
+                            .session(authenticatedSession(fixture.actorId()))
+                            .with(csrf()))
+                    .andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.invitationId").value(invitation.invitationId().toString()))
+                    .andExpect(jsonPath("$.status").value("PENDING"))
+                    .andExpect(jsonPath("$.deliveryStatus").value("QUEUED"));
+
+            InvitationEmailOutbox queued = inTransaction(() -> outboxRepository
+                    .findByInvitation_Id(invitation.invitationId())
+                    .orElseThrow());
+            assertEquals(InvitationEmailOutboxStatus.QUEUED, queued.getStatus());
+            assertEquals(1, queued.getDeliveryGeneration());
+            assertEquals(0, queued.getAttemptsInDeliveryGeneration());
+            assertEquals(1, queued.getAttemptCount());
+            assertArrayEquals(encryptedTokenBefore, queued.getTokenCiphertext());
+
+            mockMvc.perform(post(resendPath)
+                            .session(authenticatedSession(fixture.actorId()))
+                            .with(csrf()))
+                    .andExpect(status().isConflict());
+            assertEquals(InvitationEmailOutboxStatus.QUEUED,
+                    readOutboxState(invitation.invitationId()).status());
+        }
+    }
+
+    @Test
+    void memberCannotResendFailedInvitation() throws Exception {
+        Fixture fixture = createFixture(MembershipRole.MEMBER);
+        InvitationFixture invitation = createInvitationWithOutbox(
+                fixture,
+                "member-resend-" + UUID.randomUUID() + "@example.com",
+                Instant.now().plusSeconds(3600)
+        );
+        markOutboxFailed(invitation.invitationId());
+
+        mockMvc.perform(post(invitationPath(fixture.organizationId()) + "/"
+                        + invitation.invitationId() + "/resend")
+                        .session(authenticatedSession(fixture.actorId()))
+                        .with(csrf()))
+                .andExpect(status().isForbidden());
+        assertEquals(InvitationEmailOutboxStatus.FAILED,
+                readOutboxState(invitation.invitationId()).status());
+    }
+
+    @Test
+    void resendDoesNotRevealForeignInvitations() throws Exception {
+        Fixture fixture = createFixture(MembershipRole.OWNER);
+        Fixture otherOrganization = createFixture(MembershipRole.OWNER);
+        InvitationFixture foreignInvitation = createInvitationWithOutbox(
+                otherOrganization,
+                "foreign-resend-" + UUID.randomUUID() + "@example.com",
+                Instant.now().plusSeconds(3600)
+        );
+        markOutboxFailed(foreignInvitation.invitationId());
+
+        mockMvc.perform(post(invitationPath(fixture.organizationId()) + "/"
+                        + foreignInvitation.invitationId() + "/resend")
+                        .session(authenticatedSession(fixture.actorId()))
+                        .with(csrf()))
+                .andExpect(status().isNotFound());
+        assertEquals(InvitationEmailOutboxStatus.FAILED,
+                readOutboxState(foreignInvitation.invitationId()).status());
+    }
+
+    @Test
+    void expiredOrRevokedInvitationCannotBeResent() throws Exception {
+        Fixture fixture = createFixture(MembershipRole.OWNER);
+        InvitationFixture expired = createInvitationWithOutbox(
+                fixture,
+                "expired-resend-" + UUID.randomUUID() + "@example.com",
+                Instant.now().minusSeconds(30)
+        );
+        InvitationFixture revoked = createInvitationWithOutbox(
+                fixture,
+                "revoked-resend-" + UUID.randomUUID() + "@example.com",
+                Instant.now().plusSeconds(3600)
+        );
+        markOutboxFailed(expired.invitationId());
+        markOutboxFailed(revoked.invitationId());
+        inTransaction(() -> {
+            invitationRepository.findByIdAndOrganization_Id(
+                    revoked.invitationId(),
+                    fixture.organizationId()
+            ).orElseThrow().revoke(Instant.now());
+            return null;
+        });
+
+        for (InvitationFixture invitation : new InvitationFixture[]{expired, revoked}) {
+            mockMvc.perform(post(invitationPath(fixture.organizationId()) + "/"
+                            + invitation.invitationId() + "/resend")
+                            .session(authenticatedSession(fixture.actorId()))
+                            .with(csrf()))
+                    .andExpect(status().isConflict());
+            assertEquals(InvitationEmailOutboxStatus.FAILED,
+                    readOutboxState(invitation.invitationId()).status());
+        }
     }
 
     @Test
@@ -1232,6 +1347,18 @@ class OrganizationInvitationControllerIntegrationTest {
             outboxRepository.save(outbox);
             entityManager.flush();
             return new InvitationFixture(invitation.getId(), token.rawToken());
+        });
+    }
+
+    private void markOutboxFailed(UUID invitationId) {
+        inTransaction(() -> {
+            InvitationEmailOutbox outbox = outboxRepository
+                    .findByInvitation_Id(invitationId)
+                    .orElseThrow();
+            Instant now = Instant.now();
+            outbox.claim(now, now.plusSeconds(60));
+            assertTrue(outbox.markFailed(outbox.getAttemptCount(), now.plusSeconds(1)));
+            return null;
         });
     }
 

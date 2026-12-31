@@ -16,6 +16,13 @@ type MembersState = {
   error: string | null;
 };
 
+type InvitationsState = {
+  scope: string;
+  invitations: OrganizationInvitationResponse[];
+  status: "loading" | "loaded" | "error";
+  error: string | null;
+};
+
 type DialogScope = {
   organizationId: string;
   identity: string;
@@ -24,6 +31,12 @@ type DialogScope = {
 
 type RoleChangeFeedback = { scope: string; message: string; kind: "success" | "error" };
 type RoleChangePending = { scope: string; membershipId: string };
+type InvitationFeedback = { scope: string; message: string; kind: "success" | "error" | "info" };
+type InvitationActionPending = {
+  scope: string;
+  invitationId: string;
+  action: "cancel" | "resend";
+};
 
 function safeMembersError(cause: unknown) {
   const status = (cause as { response?: { status?: number } } | null)?.response?.status;
@@ -39,6 +52,13 @@ function formatJoinedAt(value: string) {
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
 }
 
+function formatInvitationExpiry(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
 export function OrganizationMembersPage() {
   const { user } = useAuth();
   const { activeOrganization, status: organizationStatus, error: organizationError } = useOrganization();
@@ -49,13 +69,21 @@ export function OrganizationMembersPage() {
   const scopeIdentity = `${organizationId ?? "none"}:${role ?? "none"}`;
   const scopeRef = useRef({ identity: scopeIdentity, generation: 0 });
   const requestGeneration = useRef(0);
+  const invitationRequestGeneration = useRef(0);
   const mountedRef = useRef(false);
   const roleChangePendingRef = useRef<RoleChangePending | null>(null);
   const removePendingRef = useRef<RoleChangePending | null>(null);
+  const invitationActionPendingRef = useRef<InvitationActionPending | null>(null);
   const returnFocusToRef = useRef<HTMLElement | null>(null);
   const [membersState, setMembersState] = useState<MembersState>({
     scope: "",
     members: [],
+    status: "loading",
+    error: null,
+  });
+  const [invitationsState, setInvitationsState] = useState<InvitationsState>({
+    scope: "",
+    invitations: [],
     status: "loading",
     error: null,
   });
@@ -64,12 +92,15 @@ export function OrganizationMembersPage() {
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [roleChangePending, setRoleChangePending] = useState<RoleChangePending | null>(null);
   const [roleChangeFeedback, setRoleChangeFeedback] = useState<RoleChangeFeedback | null>(null);
+  const [invitationActionPending, setInvitationActionPending] = useState<InvitationActionPending | null>(null);
+  const [invitationFeedback, setInvitationFeedback] = useState<InvitationFeedback | null>(null);
 
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       requestGeneration.current += 1;
+      invitationRequestGeneration.current += 1;
     };
   }, []);
 
@@ -80,11 +111,15 @@ export function OrganizationMembersPage() {
         generation: scopeRef.current.generation + 1,
       };
       requestGeneration.current += 1;
+      invitationRequestGeneration.current += 1;
       setDialogScope(null);
       setInvitationDialogScope(null);
       roleChangePendingRef.current = null;
       removePendingRef.current = null;
+      invitationActionPendingRef.current = null;
       setRoleChangePending(null);
+      setInvitationActionPending(null);
+      setInvitationFeedback(null);
     }
   }, [scopeIdentity]);
 
@@ -116,6 +151,52 @@ export function OrganizationMembersPage() {
     }
   }, [scopeIsCurrent]);
 
+  const loadInvitations = useCallback(async (
+    scope: DialogScope,
+  ): Promise<OrganizationInvitationResponse[] | null> => {
+    if (!mountedRef.current || !scopeIsCurrent(scope)) return null;
+    const generation = ++invitationRequestGeneration.current;
+    setInvitationsState({
+      scope: scope.identity,
+      invitations: [],
+      status: "loading",
+      error: null,
+    });
+    try {
+      const invitations = await organizationInvitationsApi.list(scope.organizationId);
+      if (mountedRef.current
+        && scopeIsCurrent(scope)
+        && invitationRequestGeneration.current === generation) {
+        setInvitationsState({
+          scope: scope.identity,
+          invitations,
+          status: "loaded",
+          error: null,
+        });
+        return invitations;
+      }
+      return null;
+    } catch (cause) {
+      if (mountedRef.current
+        && scopeIsCurrent(scope)
+        && invitationRequestGeneration.current === generation) {
+        const status = (cause as { response?: { status?: number } } | null)?.response?.status;
+        const error = status === 401
+          ? "Your session has expired. Sign in again."
+          : status === 403
+            ? "You do not have permission to view invitations for this organization."
+            : getErrorMessage(cause);
+        setInvitationsState({
+          scope: scope.identity,
+          invitations: [],
+          status: "error",
+          error,
+        });
+      }
+      return null;
+    }
+  }, [scopeIsCurrent]);
+
   useEffect(() => {
     const scope = organizationId && canManageMembers
       ? {
@@ -127,17 +208,29 @@ export function OrganizationMembersPage() {
 
     if (scope) {
       void loadMembers(scope);
+      void loadInvitations(scope);
     } else {
       requestGeneration.current += 1;
+      invitationRequestGeneration.current += 1;
       setMembersState({ scope: scopeIdentity, members: [], status: "loading", error: null });
+      setInvitationsState({ scope: scopeIdentity, invitations: [], status: "loading", error: null });
     }
 
-    return () => { requestGeneration.current += 1; };
-  }, [organizationId, canManageMembers, scopeIdentity, refreshVersion, loadMembers]);
+    return () => {
+      requestGeneration.current += 1;
+      invitationRequestGeneration.current += 1;
+    };
+  }, [organizationId, canManageMembers, scopeIdentity, refreshVersion, loadMembers, loadInvitations]);
 
   const visibleState = membersState.scope === scopeIdentity
     ? membersState
     : { scope: scopeIdentity, members: [], status: "loading" as const, error: null };
+  const visibleInvitationsState = invitationsState.scope === scopeIdentity
+    ? invitationsState
+    : { scope: scopeIdentity, invitations: [], status: "loading" as const, error: null };
+  const pendingInvitations = visibleInvitationsState.invitations.filter(
+    (invitation) => invitation.status === "PENDING",
+  );
   const dialogIsOpen = !!dialogScope
     && !!organizationId
     && canManageMembers
@@ -200,8 +293,147 @@ export function OrganizationMembersPage() {
     if (!scopeIsCurrent(openedScope)) {
       throw new Error("The active organization changed. Reopen the invitation form and try again.");
     }
+    setInvitationFeedback(null);
+    await loadInvitations(openedScope);
     return invitation;
-  }, [invitationDialogScope, scopeIsCurrent]);
+  }, [invitationDialogScope, scopeIsCurrent, loadInvitations]);
+
+  const cancelInvitation = useCallback(async (invitation: OrganizationInvitationResponse) => {
+    if (!organizationId
+      || invitation.status !== "PENDING"
+      || invitationActionPendingRef.current?.scope === scopeIdentity) return;
+
+    const openedScope: DialogScope = {
+      organizationId,
+      identity: scopeIdentity,
+      generation: scopeRef.current.generation,
+    };
+    if (!scopeIsCurrent(openedScope)
+      || !window.confirm(`Cancel the invitation to ${invitation.email}?`)) return;
+
+    const pending = { scope: openedScope.identity, invitationId: invitation.invitationId, action: "cancel" as const };
+    invitationActionPendingRef.current = pending;
+    setInvitationActionPending(pending);
+    setInvitationFeedback(null);
+    try {
+      await organizationInvitationsApi.cancel(organizationId, invitation.invitationId);
+      if (!mountedRef.current || !scopeIsCurrent(openedScope)) return;
+
+      const refreshed = await loadInvitations(openedScope);
+      if (mountedRef.current && scopeIsCurrent(openedScope)) {
+        setInvitationFeedback(refreshed
+          ? { scope: openedScope.identity, kind: "success", message: "Invitation cancelled." }
+          : {
+              scope: openedScope.identity,
+              kind: "error",
+              message: "Invitation was cancelled, but the list could not be refreshed.",
+            });
+      }
+    } catch (cause) {
+      if (!mountedRef.current || !scopeIsCurrent(openedScope)) return;
+      const status = (cause as { response?: { status?: number } } | null)?.response?.status;
+      if (status === 409) {
+        const refreshed = await loadInvitations(openedScope);
+        if (mountedRef.current && scopeIsCurrent(openedScope)) {
+          setInvitationFeedback(refreshed
+            ? {
+                scope: openedScope.identity,
+                kind: "info",
+                message: "The invitation changed before it could be cancelled. The list has been refreshed.",
+              }
+            : {
+                scope: openedScope.identity,
+                kind: "error",
+                message: "The invitation could not be cancelled, and the list refresh failed.",
+              });
+        }
+      } else {
+        setInvitationFeedback({
+          scope: openedScope.identity,
+          kind: "error",
+          message: getErrorMessage(cause),
+        });
+      }
+    } finally {
+      if (invitationActionPendingRef.current === pending) invitationActionPendingRef.current = null;
+      if (mountedRef.current && scopeIsCurrent(openedScope)) setInvitationActionPending(null);
+    }
+  }, [organizationId, scopeIdentity, scopeIsCurrent, loadInvitations]);
+
+  const resendInvitation = useCallback(async (invitation: OrganizationInvitationResponse) => {
+    if (!organizationId
+      || invitation.status !== "PENDING"
+      || invitation.deliveryStatus !== "FAILED"
+      || invitationActionPendingRef.current?.scope === scopeIdentity) return;
+
+    const openedScope: DialogScope = {
+      organizationId,
+      identity: scopeIdentity,
+      generation: scopeRef.current.generation,
+    };
+    if (!scopeIsCurrent(openedScope)) return;
+
+    const pending = { scope: openedScope.identity, invitationId: invitation.invitationId, action: "resend" as const };
+    invitationActionPendingRef.current = pending;
+    setInvitationActionPending(pending);
+    setInvitationFeedback(null);
+    try {
+      await organizationInvitationsApi.resend(organizationId, invitation.invitationId);
+      if (!mountedRef.current || !scopeIsCurrent(openedScope)) return;
+
+      const refreshed = await loadInvitations(openedScope);
+      if (mountedRef.current && scopeIsCurrent(openedScope)) {
+        setInvitationFeedback(refreshed
+          ? { scope: openedScope.identity, kind: "success", message: `A resend was queued for ${invitation.email}.` }
+          : {
+              scope: openedScope.identity,
+              kind: "error",
+              message: "The resend was queued, but the invitation list could not be refreshed.",
+            });
+      }
+    } catch (cause) {
+      if (!mountedRef.current || !scopeIsCurrent(openedScope)) return;
+      const status = (cause as { response?: { status?: number } } | null)?.response?.status;
+      const error = cause as { isAxiosError?: boolean; response?: unknown } | null;
+      const isNetworkError = error?.isAxiosError === true && !error.response;
+      if (status === 409 || status === 404 || isNetworkError) {
+        const refreshed = await loadInvitations(openedScope);
+        if (mountedRef.current && scopeIsCurrent(openedScope)) {
+          const message = status === 409
+            ? refreshed
+              ? "The invitation is no longer eligible for resend. The list has been refreshed."
+              : "The invitation could not be resent, and the list refresh failed."
+            : status === 404
+              ? refreshed
+                ? "The invitation could not be found. The list has been refreshed."
+                : "The invitation could not be found, and the list refresh failed."
+              : refreshed
+                ? "The resend request could not be confirmed. Check the refreshed delivery status before trying again."
+                : "The resend request could not be confirmed, and the invitation list could not be refreshed. Check your connection before retrying.";
+          setInvitationFeedback({
+            scope: openedScope.identity,
+            kind: refreshed ? "info" : "error",
+            message,
+          });
+        }
+      } else if (status === 403) {
+        setInvitationFeedback({
+          scope: openedScope.identity,
+          kind: "error",
+          message: "You no longer have permission to manage invitations in this organization.",
+        });
+      } else {
+        setInvitationFeedback({
+          scope: openedScope.identity,
+          kind: "error",
+          message: getErrorMessage(cause),
+        });
+      }
+    } finally {
+      if (invitationActionPendingRef.current === pending) invitationActionPendingRef.current = null;
+      if (mountedRef.current && scopeIsCurrent(openedScope)) setInvitationActionPending(null);
+    }
+  }, [organizationId, scopeIdentity, scopeIsCurrent, loadInvitations]);
 
   const changeMemberRole = useCallback(async (
     member: OrganizationMember,
@@ -460,6 +692,129 @@ export function OrganizationMembersPage() {
           </ul>
         </section>
       )}
+
+      <section
+        aria-labelledby="pending-invitations-title"
+        className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70"
+      >
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4">
+          <div>
+            <h2 id="pending-invitations-title" className="font-semibold text-white">
+              Pending invitations
+            </h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Invitations awaiting a response from members of {currentOrganization.name}.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadInvitations({
+              organizationId,
+              identity: scopeIdentity,
+              generation: scopeRef.current.generation,
+            })}
+            disabled={visibleInvitationsState.status === "loading"}
+            aria-label="Refresh pending invitations"
+            className="rounded-lg border border-slate-700 p-2.5 text-slate-300 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </header>
+
+        {invitationFeedback?.scope === scopeIdentity && (
+          <p
+            role={invitationFeedback.kind === "error" ? "alert" : "status"}
+            className={`mx-5 mt-4 rounded-lg border px-4 py-3 text-sm ${
+              invitationFeedback.kind === "error"
+                ? "border-rose-900/60 bg-rose-950/30 text-rose-200"
+                : invitationFeedback.kind === "success"
+                  ? "border-emerald-900/60 bg-emerald-950/30 text-emerald-200"
+                  : "border-amber-900/60 bg-amber-950/30 text-amber-200"
+            }`}
+          >
+            {invitationFeedback.message}
+          </p>
+        )}
+
+        {visibleInvitationsState.status === "loading" && (
+          <p role="status" className="px-5 py-8 text-sm text-slate-400">
+            Loading pending invitations...
+          </p>
+        )}
+        {visibleInvitationsState.status === "error" && (
+          <div className="px-5 py-6">
+            <p role="alert" className="text-sm text-rose-200">{visibleInvitationsState.error}</p>
+            <button
+              type="button"
+              onClick={() => void loadInvitations({
+                organizationId,
+                identity: scopeIdentity,
+                generation: scopeRef.current.generation,
+              })}
+              className="mt-4 rounded-lg border border-rose-900/60 px-3 py-2 text-sm text-rose-100 hover:bg-rose-950/50"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+        {visibleInvitationsState.status === "loaded" && pendingInvitations.length === 0 && (
+          <p className="px-5 py-8 text-sm text-slate-400">
+            There are no pending invitations.
+          </p>
+        )}
+        {visibleInvitationsState.status === "loaded" && pendingInvitations.length > 0 && (
+          <ul className="divide-y divide-slate-800">
+            {pendingInvitations.map((invitation) => (
+              <li
+                key={invitation.invitationId}
+                className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
+              >
+                <div className="min-w-0 space-y-1">
+                  <p className="truncate text-sm font-medium text-slate-100">{invitation.email}</p>
+                  <p className="text-xs text-slate-400">
+                    Invitation status: {invitation.status}
+                    <span className="mx-2" aria-hidden="true">·</span>
+                    Delivery: {invitation.deliveryStatus ?? "Unavailable"}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Expires {formatInvitationExpiry(invitation.expiresAt)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {invitation.status === "PENDING" && invitation.deliveryStatus === "FAILED" && (
+                    <button
+                      type="button"
+                      onClick={() => void resendInvitation(invitation)}
+                      disabled={invitationActionPending?.scope === scopeIdentity}
+                      aria-label={`Resend invitation email to ${invitation.email}`}
+                      className="rounded-lg border border-violet-700/60 px-3 py-2 text-sm font-medium text-violet-200 transition hover:bg-violet-950/40 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {invitationActionPending?.scope === scopeIdentity
+                        && invitationActionPending.invitationId === invitation.invitationId
+                        && invitationActionPending.action === "resend"
+                        ? "Queueing resend..."
+                        : "Resend email"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void cancelInvitation(invitation)}
+                    disabled={invitationActionPending?.scope === scopeIdentity}
+                    aria-label={`Cancel invitation to ${invitation.email}`}
+                    className="rounded-lg border border-rose-900/60 px-3 py-2 text-sm font-medium text-rose-200 transition hover:bg-rose-950/40 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {invitationActionPending?.scope === scopeIdentity
+                      && invitationActionPending.invitationId === invitation.invitationId
+                      && invitationActionPending.action === "cancel"
+                      ? "Cancelling..."
+                      : "Cancel invitation"}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {dialogIsOpen && dialogScope && <AddOrganizationMemberModal
         key={`${dialogScope.organizationId}:${dialogScope.generation}`}

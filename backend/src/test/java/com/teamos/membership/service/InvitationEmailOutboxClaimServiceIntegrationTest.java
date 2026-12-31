@@ -239,6 +239,76 @@ class InvitationEmailOutboxClaimServiceIntegrationTest {
     }
 
     @Test
+    void manualResendGenerationFencesOutStaleClaim() {
+        Fixture fixture = createFixture();
+        ClaimedInvitationEmailOutbox oldClaim =
+        claimService.claimEligible(1, TEST_LEASE).getFirst();
+
+assertEquals(fixture.outboxId(), oldClaim.outboxId());
+assertEquals(1, oldClaim.attemptNumber());
+assertEquals(0, oldClaim.deliveryGeneration());
+
+assertTrue(claimService.markFailed(oldClaim));
+        OutboxState failed = readState(fixture.outboxId());
+        assertEquals(InvitationEmailOutboxStatus.FAILED, failed.status());
+        assertEquals(1, failed.attemptCount());
+        assertEquals(0, failed.deliveryGeneration());
+        assertEquals(1, failed.attemptsInDeliveryGeneration());
+        assertTrue(failed.ciphertextPresent());
+        assertTrue(failed.noncePresent());
+        assertEquals("test-key-v1", failed.encryptionKeyId());
+
+        boolean resendQueued = inTransaction(() -> {
+            InvitationEmailOutbox outbox = entityManager.find(
+                    InvitationEmailOutbox.class,
+                    fixture.outboxId()
+            );
+            return outbox.queueManualResend(Instant.now());
+        });
+        assertTrue(resendQueued);
+
+        OutboxState afterResend = readState(fixture.outboxId());
+        assertEquals(InvitationEmailOutboxStatus.QUEUED, afterResend.status());
+        assertEquals(1, afterResend.attemptCount());
+        assertEquals(1, afterResend.deliveryGeneration());
+        assertEquals(0, afterResend.attemptsInDeliveryGeneration());
+        assertTrue(afterResend.ciphertextPresent());
+        assertTrue(afterResend.noncePresent());
+        assertEquals("test-key-v1", afterResend.encryptionKeyId());
+
+        ClaimedInvitationEmailOutbox currentClaim = claimService.claimEligible(1, TEST_LEASE).getFirst();
+        assertEquals(fixture.outboxId(), currentClaim.outboxId());
+        assertEquals(2, currentClaim.attemptNumber());
+        assertEquals(1, currentClaim.deliveryGeneration());
+
+        OutboxState afterClaim = readState(fixture.outboxId());
+        assertEquals(InvitationEmailOutboxStatus.PROCESSING, afterClaim.status());
+        assertEquals(2, afterClaim.attemptCount());
+        assertEquals(1, afterClaim.deliveryGeneration());
+        assertEquals(1, afterClaim.attemptsInDeliveryGeneration());
+
+        assertFalse(claimService.cancelIfCurrentClaim(oldClaim));
+        assertFalse(claimService.markSent(oldClaim, "stale-provider-id"));
+        assertFalse(claimService.markFailed(oldClaim));
+        assertFalse(claimService.markRetryableFailure(
+                oldClaim,
+                Duration.ofSeconds(30),
+                8
+        ));
+        OutboxState afterStaleAttempts = readState(fixture.outboxId());
+        assertEquals(InvitationEmailOutboxStatus.PROCESSING, afterStaleAttempts.status());
+        assertEquals(2, afterStaleAttempts.attemptCount());
+        assertEquals(1, afterStaleAttempts.deliveryGeneration());
+
+        assertTrue(claimService.markSent(currentClaim, "current-provider-id"));
+        OutboxState sent = readState(fixture.outboxId());
+        assertEquals(InvitationEmailOutboxStatus.SENT, sent.status());
+        assertNull(sent.encryptionKeyId());
+        assertFalse(sent.ciphertextPresent());
+        assertFalse(sent.noncePresent());
+    }
+
+    @Test
     void deliveryDataIsUnavailableForTerminalOrExpiredInvitations() {
         for (OrganizationInvitationStatus status : List.of(
                 OrganizationInvitationStatus.REVOKED,
@@ -565,6 +635,7 @@ class InvitationEmailOutboxClaimServiceIntegrationTest {
                             UPDATE invitation_email_outbox
                             SET status = :status,
                                 attempt_count = :attempts,
+                                attempts_in_delivery_generation = :attempts,
                                 next_attempt_at = %s,
                                 lease_expires_at = %s,
                                 provider_message_id = %s,
@@ -634,7 +705,9 @@ class InvitationEmailOutboxClaimServiceIntegrationTest {
                     outbox.getNextAttemptAt(),
                     outbox.getEncryptionKeyId(),
                     outbox.getTokenCiphertext() != null,
-                    outbox.getEncryptionNonce() != null
+                    outbox.getEncryptionNonce() != null,
+                    outbox.getDeliveryGeneration(),
+                    outbox.getAttemptsInDeliveryGeneration()
             );
         });
     }
@@ -671,7 +744,9 @@ class InvitationEmailOutboxClaimServiceIntegrationTest {
             Instant nextAttemptAt,
             String encryptionKeyId,
             boolean ciphertextPresent,
-            boolean noncePresent
+            boolean noncePresent,
+            int deliveryGeneration,
+            int attemptsInDeliveryGeneration
     ) {
     }
 }

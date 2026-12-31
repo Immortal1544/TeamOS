@@ -106,20 +106,24 @@ public class InvitationEmailDeliveryWorker {
 
         String providerMessageId;
         try {
-            providerMessageId = resendEmailAdapter.send(email, claim.outboxId());
-       } catch (ResendDeliveryException exception) {
-    logger.warn(
-            "Invitation email delivery failed: outboxId={}, attempt={}, category={}, httpStatus={}, reason={}",
-            claim.outboxId(),
-            claim.attemptNumber(),
-            exception.getCategory(),
-            exception.getHttpStatus(),
-            exception.getMessage()
-    );
+            providerMessageId = resendEmailAdapter.send(
+                    email,
+                    claim.outboxId(),
+                    claim.deliveryGeneration()
+            );
+        } catch (ResendDeliveryException exception) {
+            logger.warn(
+                    "Invitation email delivery failed: outboxId={}, attempt={}, category={}, httpStatus={}, reason={}",
+                    claim.outboxId(),
+                    claim.attemptNumber(),
+                    exception.getCategory(),
+                    exception.getHttpStatus(),
+                    exception.getMessage()
+            );
 
-    handleProviderFailure(claim, exception);
-    return;
-}
+            handleProviderFailure(claim, exception);
+            return;
+        }
         if (!claimService.markSent(claim, providerMessageId)) {
             logger.warn("Resend accepted invitation email, but claim {} is no longer current",
                     claim.outboxId());

@@ -76,6 +76,16 @@ class ResendEmailAdapterTest {
     }
 
     @Test
+    void manualResendUsesNewKeyWhileAutomaticAttemptsKeepThatGenerationKey() {
+        String initialKey = ResendEmailAdapter.idempotencyKey(OUTBOX_ID, 0);
+        String resendKey = ResendEmailAdapter.idempotencyKey(OUTBOX_ID, 1);
+
+        assertEquals("teamos-invitation-outbox/" + OUTBOX_ID, initialKey);
+        assertEquals("teamos-invitation-outbox/" + OUTBOX_ID + "/resend/1", resendKey);
+        assertEquals(resendKey, ResendEmailAdapter.idempotencyKey(OUTBOX_ID, 1));
+    }
+
+    @Test
     void classifiesRateLimitAndServerResponsesAsRetryable() {
         assertStatusCategory(409, ResendDeliveryException.Category.RETRYABLE);
         assertStatusCategory(429, ResendDeliveryException.Category.RETRYABLE);

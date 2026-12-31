@@ -8,6 +8,16 @@ public record ClaimedInvitationEmailOutbox(
         UUID outboxId,
         UUID invitationId,
         int attemptNumber,
-        Instant leaseExpiresAt
+        Instant leaseExpiresAt,
+        int deliveryGeneration
 ) {
+
+    public ClaimedInvitationEmailOutbox(
+            UUID outboxId,
+            UUID invitationId,
+            int attemptNumber,
+            Instant leaseExpiresAt
+    ) {
+        this(outboxId, invitationId, attemptNumber, leaseExpiresAt, 0);
+    }
 }

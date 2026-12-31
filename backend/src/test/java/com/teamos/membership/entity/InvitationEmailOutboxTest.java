@@ -267,6 +267,70 @@ class InvitationEmailOutboxTest {
         assertArrayEquals(encrypted.ciphertext(), outbox.getTokenCiphertext());
     }
 
+    @Test
+    void manualResendStartsANewDeliveryGenerationWithoutResettingClaimFencing() {
+        UUID outboxId = UUID.randomUUID();
+        UUID invitationId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-01-01T00:00:00Z");
+        InvitationEncryptionContext context = new InvitationEncryptionContext(outboxId, invitationId);
+        OrganizationInvitation invitation = mock(OrganizationInvitation.class);
+        when(invitation.getId()).thenReturn(invitationId);
+        EncryptedInvitationToken encrypted = encryptionService().encrypt(context, "raw-token");
+        InvitationEmailOutbox outbox = InvitationEmailOutbox.queued(
+                context,
+                invitation,
+                encrypted,
+                now.minusSeconds(1)
+        );
+        outbox.claim(now, now.plusSeconds(60));
+        assertTrue(outbox.markFailed(1, now.plusSeconds(1)));
+
+        assertTrue(outbox.queueManualResend(now.plusSeconds(2)));
+        assertEquals(InvitationEmailOutboxStatus.QUEUED, outbox.getStatus());
+        assertEquals(1, outbox.getAttemptCount());
+        assertEquals(0, outbox.getAttemptsInDeliveryGeneration());
+        assertEquals(1, outbox.getDeliveryGeneration());
+        assertEquals(now.plusSeconds(2), outbox.getNextAttemptAt());
+        assertNull(outbox.getLeaseExpiresAt());
+        assertArrayEquals(encrypted.nonce(), outbox.getEncryptionNonce());
+        assertArrayEquals(encrypted.ciphertext(), outbox.getTokenCiphertext());
+
+        outbox.claim(now.plusSeconds(3), now.plusSeconds(63));
+        assertEquals(2, outbox.getAttemptCount());
+        assertEquals(1, outbox.getAttemptsInDeliveryGeneration());
+        assertEquals(1, outbox.getDeliveryGeneration());
+    }
+
+    @Test
+    void onlyFailedOutboxCanBeQueuedForManualResend() {
+        UUID outboxId = UUID.randomUUID();
+        UUID invitationId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-01-01T00:00:00Z");
+        InvitationEncryptionContext context = new InvitationEncryptionContext(outboxId, invitationId);
+        OrganizationInvitation invitation = mock(OrganizationInvitation.class);
+        when(invitation.getId()).thenReturn(invitationId);
+        EncryptedInvitationToken encrypted = encryptionService().encrypt(context, "raw-token");
+        InvitationEmailOutbox outbox = InvitationEmailOutbox.queued(
+                context,
+                invitation,
+                encrypted,
+                now.minusSeconds(1)
+        );
+
+        assertFalse(outbox.queueManualResend(now));
+        assertEquals(InvitationEmailOutboxStatus.QUEUED, outbox.getStatus());
+
+        outbox.claim(now, now.plusSeconds(60));
+        assertTrue(outbox.markRetryableFailure(1, now, now.plusSeconds(30), 8));
+        assertFalse(outbox.queueManualResend(now.plusSeconds(1)));
+        assertEquals(InvitationEmailOutboxStatus.RETRY, outbox.getStatus());
+
+        assertTrue(outbox.claim(now.plusSeconds(31), now.plusSeconds(91))
+                .isAfter(now.plusSeconds(31)));
+        assertFalse(outbox.queueManualResend(now.plusSeconds(32)));
+        assertEquals(InvitationEmailOutboxStatus.PROCESSING, outbox.getStatus());
+    }
+
     private InvitationTokenEncryptionService encryptionService() {
         InvitationEncryptionProperties properties = new InvitationEncryptionProperties();
         properties.setActiveKeyId("key-v1");

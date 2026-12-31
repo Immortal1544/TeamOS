@@ -275,6 +275,66 @@ public class OrganizationInvitationService {
         return true;
     }
 
+    @Transactional
+    public OrganizationInvitationResponse resendFailedInvitation(
+            UUID organizationId,
+            UUID invitationId
+    ) {
+        Membership actorMembership = authorizationService.lockCurrentMembership(organizationId);
+        authorizationService.refreshAndRequirePermissionForLockedMembership(
+                actorMembership,
+                organizationId,
+                OrganizationPermission.MANAGE_MEMBERS
+        );
+
+        OrganizationInvitation invitationLocator = invitationRepository
+                .findByIdAndOrganization_Id(invitationId, organizationId)
+                .orElseThrow(TenantResourceNotFoundException::new);
+        organizationEmailLockService.acquire(
+                organizationId,
+                invitationLocator.getEmailNormalized()
+        );
+
+        OrganizationInvitation invitation = invitationRepository
+                .findByIdAndOrganizationIdForUpdate(invitationId, organizationId)
+                .orElseThrow(TenantResourceNotFoundException::new);
+        entityManager.refresh(invitation, LockModeType.PESSIMISTIC_WRITE);
+        authorizationService.refreshAndRequirePermissionForLockedMembership(
+                actorMembership,
+                organizationId,
+                OrganizationPermission.MANAGE_MEMBERS
+        );
+
+        Instant now = Instant.now();
+        if (invitation.getStatus() != OrganizationInvitationStatus.PENDING
+                || !invitation.getExpiresAt().isAfter(now)) {
+            throw new MembershipConflictException(
+                    "Only unexpired pending invitations can be resent"
+            );
+        }
+
+        InvitationEmailOutbox outbox = outboxRepository
+                .findByInvitationIdAndOrganizationIdForUpdate(invitationId, organizationId)
+                .orElseThrow(() -> new MembershipConflictException(
+                        "Invitation email is not eligible for resend"
+                ));
+        if (!outbox.queueManualResend(now)) {
+            throw new MembershipConflictException(
+                    "Only failed invitation emails can be resent"
+            );
+        }
+
+        entityManager.flush();
+        return new OrganizationInvitationResponse(
+                invitation.getId(),
+                invitation.getEmailNormalized(),
+                invitation.getRole(),
+                invitation.getStatus(),
+                invitation.getExpiresAt(),
+                outbox.getStatus()
+        );
+    }
+
     private void cancelEligibleDelivery(UUID organizationId, UUID invitationId) {
         outboxRepository.findByInvitationIdAndOrganizationIdForUpdate(
                         invitationId,

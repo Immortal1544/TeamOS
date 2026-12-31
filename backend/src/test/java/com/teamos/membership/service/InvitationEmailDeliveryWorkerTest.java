@@ -57,7 +57,7 @@ class InvitationEmailDeliveryWorkerTest {
     @Test
     void testModeAlwaysUsesConfiguredResendTestRecipient() {
         Dependencies dependencies = dependencies(InvitationEmailDeliveryMode.RESEND_TEST);
-        ClaimedInvitationEmailOutbox claim = claim(1);
+        ClaimedInvitationEmailOutbox claim = claim(1, 2);
         enqueueOneClaim(dependencies, claim);
         when(dependencies.deliveryDataService().loadForClaim(claim))
                 .thenReturn(Optional.of(deliveryData()));
@@ -67,7 +67,11 @@ class InvitationEmailDeliveryWorkerTest {
                 any(byte[].class),
                 any(byte[].class)
         )).thenReturn("raw-invitation-token");
-        when(dependencies.resendEmailAdapter().send(any(), eq(claim.outboxId())))
+        when(dependencies.resendEmailAdapter().send(
+                any(),
+                eq(claim.outboxId()),
+                eq(claim.deliveryGeneration())
+        ))
                 .thenReturn("provider-id");
         when(dependencies.claimService().markSent(claim, "provider-id")).thenReturn(true);
 
@@ -75,7 +79,11 @@ class InvitationEmailDeliveryWorkerTest {
 
         org.mockito.ArgumentCaptor<ResendEmailRequest> request =
                 org.mockito.ArgumentCaptor.forClass(ResendEmailRequest.class);
-        verify(dependencies.resendEmailAdapter()).send(request.capture(), eq(claim.outboxId()));
+        verify(dependencies.resendEmailAdapter()).send(
+                request.capture(),
+                eq(claim.outboxId()),
+                eq(claim.deliveryGeneration())
+        );
         assertEquals(List.of("delivered@resend.dev"), request.getValue().to());
         assertFalse(request.getValue().text().contains("member@example.com"));
     }
@@ -96,7 +104,11 @@ class InvitationEmailDeliveryWorkerTest {
         doAnswer(invocation -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             return "provider-id";
-        }).when(dependencies.resendEmailAdapter()).send(any(), eq(claim.outboxId()));
+        }).when(dependencies.resendEmailAdapter()).send(
+                any(),
+                eq(claim.outboxId()),
+                eq(claim.deliveryGeneration())
+        );
         when(dependencies.claimService().markSent(claim, "provider-id")).thenReturn(true);
 
         dependencies.worker().runBatch();
@@ -153,7 +165,11 @@ class InvitationEmailDeliveryWorkerTest {
                 ResendDeliveryException.Category.RETRYABLE,
                 429,
                 "Resend request should be retried"
-        )).when(dependencies.resendEmailAdapter()).send(any(), eq(claim.outboxId()));
+        )).when(dependencies.resendEmailAdapter()).send(
+                any(),
+                eq(claim.outboxId()),
+                eq(claim.deliveryGeneration())
+        );
 
         dependencies.worker().runBatch();
 
@@ -182,7 +198,11 @@ class InvitationEmailDeliveryWorkerTest {
                 ResendDeliveryException.Category.PERMANENT,
                 400,
                 "Resend rejected the request"
-        )).when(dependencies.resendEmailAdapter()).send(any(), eq(claim.outboxId()));
+        )).when(dependencies.resendEmailAdapter()).send(
+                any(),
+                eq(claim.outboxId()),
+                eq(claim.deliveryGeneration())
+        );
 
         dependencies.worker().runBatch();
 
@@ -216,9 +236,11 @@ class InvitationEmailDeliveryWorkerTest {
 
         List<ResendEmailRequest> requests = new ArrayList<>();
         List<UUID> outboxIds = new ArrayList<>();
+        List<Integer> deliveryGenerations = new ArrayList<>();
         doAnswer(invocation -> {
             requests.add(invocation.getArgument(0));
             outboxIds.add(invocation.getArgument(1));
+            deliveryGenerations.add(invocation.getArgument(2));
             if (requests.size() == 1) {
                 throw new ResendDeliveryException(
                         ResendDeliveryException.Category.RETRYABLE,
@@ -227,7 +249,7 @@ class InvitationEmailDeliveryWorkerTest {
                 );
             }
             return "provider-id";
-        }).when(dependencies.resendEmailAdapter()).send(any(), any());
+        }).when(dependencies.resendEmailAdapter()).send(any(), any(), anyInt());
         when(dependencies.claimService().markSent(secondClaim, "provider-id")).thenReturn(true);
 
         dependencies.worker().runBatch();
@@ -236,6 +258,7 @@ class InvitationEmailDeliveryWorkerTest {
         assertEquals(2, requests.size());
         assertEquals(requests.get(0), requests.get(1));
         assertEquals(List.of(firstClaim.outboxId(), firstClaim.outboxId()), outboxIds);
+        assertEquals(List.of(0, 0), deliveryGenerations);
     }
 
     @Test
@@ -251,7 +274,11 @@ class InvitationEmailDeliveryWorkerTest {
                 any(byte[].class),
                 any(byte[].class)
         )).thenReturn("raw-invitation-token");
-        when(dependencies.resendEmailAdapter().send(any(), eq(claim.outboxId())))
+        when(dependencies.resendEmailAdapter().send(
+                any(),
+                eq(claim.outboxId()),
+                eq(claim.deliveryGeneration())
+        ))
                 .thenReturn("provider-id");
         when(dependencies.claimService().markSent(claim, "provider-id"))
                 .thenThrow(new IllegalStateException("database completion failed"));
@@ -274,7 +301,11 @@ class InvitationEmailDeliveryWorkerTest {
                 any(byte[].class),
                 any(byte[].class)
         )).thenReturn("raw-invitation-token");
-        when(dependencies.resendEmailAdapter().send(any(), eq(claim.outboxId())))
+        when(dependencies.resendEmailAdapter().send(
+                any(),
+                eq(claim.outboxId()),
+                eq(claim.deliveryGeneration())
+        ))
                 .thenReturn("provider-id");
         when(dependencies.claimService().markSent(claim, "provider-id")).thenReturn(false);
 
@@ -347,11 +378,16 @@ class InvitationEmailDeliveryWorkerTest {
     }
 
     private static ClaimedInvitationEmailOutbox claim(int attempt) {
+        return claim(attempt, 0);
+    }
+
+    private static ClaimedInvitationEmailOutbox claim(int attempt, int deliveryGeneration) {
         return new ClaimedInvitationEmailOutbox(
                 UUID.fromString("b74a59c9-bcc7-46d4-b76d-6a5ea26b0001"),
                 UUID.fromString("b74a59c9-bcc7-46d4-b76d-6a5ea26b0002"),
                 attempt,
-                Instant.parse("2026-12-10T00:02:00Z")
+                Instant.parse("2026-12-10T00:02:00Z"),
+                deliveryGeneration
         );
     }
 
