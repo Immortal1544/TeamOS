@@ -4,6 +4,7 @@ import com.teamos.activity.exception.InvalidActivityPaginationException;
 import com.teamos.membership.exception.InvalidInvitationRegistrationException;
 import com.teamos.membership.exception.MembershipConflictException;
 import com.teamos.notification.exception.InvalidNotificationPaginationException;
+import com.teamos.task.exception.TaskVersionConflictException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -50,6 +51,13 @@ public class ApiExceptionHandler {
     @ExceptionHandler(OptimisticLockingFailureException.class)
     public ResponseEntity<ProblemDetail> handleOptimisticLockingFailure() {
         return problem(HttpStatus.CONFLICT, "Resource was modified by another request");
+    }
+
+    @ExceptionHandler(TaskVersionConflictException.class)
+    public ResponseEntity<ProblemDetail> handleTaskVersionConflict(
+            TaskVersionConflictException exception
+    ) {
+        return problem(HttpStatus.CONFLICT, exception.getMessage());
     }
 
     @ExceptionHandler(InvalidActivityPaginationException.class)

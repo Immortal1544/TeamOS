@@ -93,6 +93,10 @@ public class Task extends AuditableEntity {
         return id;
     }
 
+    public long getVersion() {
+        return version;
+    }
+
     public Project getProject() {
         return project;
     }

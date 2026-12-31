@@ -9,6 +9,7 @@ import java.util.UUID;
 
 public record TaskResponse(
         UUID id,
+        long version,
         UUID organizationId,
         UUID workspaceId,
         UUID projectId,

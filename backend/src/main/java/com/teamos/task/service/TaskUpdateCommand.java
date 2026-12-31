@@ -8,6 +8,7 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 public record TaskUpdateCommand(
+        long expectedVersion,
         boolean titleProvided,
         String title,
         boolean descriptionProvided,

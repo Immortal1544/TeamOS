@@ -12,6 +12,7 @@ import java.util.UUID;
 
 public final class UpdateTaskRequest {
 
+    private Long expectedVersion;
     private boolean titleProvided;
     private String title;
     private boolean descriptionProvided;
@@ -26,6 +27,11 @@ public final class UpdateTaskRequest {
     private Integer position;
     private boolean assigneeProvided;
     private UUID assigneeId;
+
+    @JsonSetter("expectedVersion")
+    public void setExpectedVersion(Long expectedVersion) {
+        this.expectedVersion = expectedVersion;
+    }
 
     @JsonSetter("title")
     public void setTitle(String title) {
@@ -72,7 +78,9 @@ public final class UpdateTaskRequest {
     @JsonIgnore
     @AssertTrue(message = "Task fields contain invalid values")
     public boolean isUpdateValid() {
-        return hasChanges()
+        return expectedVersion != null
+                && expectedVersion >= 0
+                && hasChanges()
                 && (!titleProvided
                 || title != null && !title.isBlank() && title.length() <= 200)
                 && (!descriptionProvided
@@ -89,6 +97,7 @@ public final class UpdateTaskRequest {
 
     public TaskUpdateCommand toCommand() {
         return new TaskUpdateCommand(
+                expectedVersion,
                 titleProvided,
                 title,
                 descriptionProvided,

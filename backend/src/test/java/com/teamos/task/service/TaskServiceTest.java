@@ -383,6 +383,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         true, "Changed", false, null, true, TaskStatus.DONE,
                         false, null, false, null, false, null, false, null
                 )
@@ -439,6 +440,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         true, "Must not change", false, null, false, null,
                         false, null, false, null, false, null, true, UUID.randomUUID()
                 )
@@ -475,6 +477,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, false, null,
                         false, null, false, null, false, null, true, assigneeId
                 )
@@ -575,6 +578,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         true, "Updated title",
                         true, "Updated description",
                         false, null,
@@ -625,6 +629,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, true, TaskStatus.DONE,
                         false, null, false, null, false, null, false, null
                 )
@@ -671,6 +676,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, false, null,
                         false, null, false, null, false, null, true, assigneeId
                 )
@@ -732,6 +738,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, false, null,
                         false, null, false, null, false, null, true, assigneeId
                 )
@@ -783,6 +790,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, false, null,
                         false, null, false, null, false, null, true, newAssigneeId
                 )
@@ -839,6 +847,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, false, null,
                         false, null, false, null, false, null, true, actorId
                 )
@@ -887,6 +896,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, false, null,
                         false, null, false, null, false, null, true, actorId
                 )
@@ -932,6 +942,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, false, null,
                         false, null, false, null, false, null, true, null
                 )
@@ -979,6 +990,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         true, "Updated title", false, null, true, TaskStatus.DONE,
                         false, null, false, null, false, null, true, newAssigneeId
                 )
@@ -1061,6 +1073,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         true, "Existing title",
                         true, "Updated description",
                         false, null, false, null, false, null, false, null, false, null
@@ -1105,6 +1118,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         true, "Existing title",
                         true, "Existing description",
                         true, TaskStatus.TODO,
@@ -1149,6 +1163,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         false, null, true, null, false, null,
                         false, null, true, null, false, null, true, null
                 )
@@ -1202,6 +1217,7 @@ class TaskServiceTest {
                 projectId,
                 taskId,
                 new TaskUpdateCommand(
+                        0L,
                         true, "Updated title", false, null, false, null,
                         false, null, false, null, false, null, false, null
                 )
@@ -1287,23 +1303,28 @@ class TaskServiceTest {
     private static Stream<Arguments> ordinaryFieldUpdates() {
         return Stream.of(
                 Arguments.of("title", new TaskUpdateCommand(
+                        0L,
                         true, "Updated title", false, null, false, null,
                         false, null, false, null, false, null, false, null
                 )),
                 Arguments.of("description", new TaskUpdateCommand(
+                        0L,
                         false, null, true, "Updated description", false, null,
                         false, null, false, null, false, null, false, null
                 )),
                 Arguments.of("priority", new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, false, null,
                         true, TaskPriority.HIGH, false, null, false, null, false, null
                 )),
                 Arguments.of("dueDate", new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, false, null,
                         false, null, true, LocalDate.of(2026, 12, 1),
                         false, null, false, null
                 )),
                 Arguments.of("position", new TaskUpdateCommand(
+                        0L,
                         false, null, false, null, false, null,
                         false, null, false, null, true, 8, false, null
                 ))

@@ -126,22 +126,26 @@ class TaskControllerIntegrationTest {
                 .andExpect(jsonPath("$.length()").value(2));
         mockMvc.perform(get(basePath + "/{taskId}", data.taskId()).session(session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(data.taskId().toString()));
+                .andExpect(jsonPath("$.id").value(data.taskId().toString()))
+                .andExpect(jsonPath("$.version").value(0));
 
-        mockMvc.perform(patch(basePath + "/{taskId}", data.taskId())
+        String firstUpdate = mockMvc.perform(patch(basePath + "/{taskId}", data.taskId())
                         .session(session)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"status\":\"CANCELLED\"}"))
+                        .content("{\"expectedVersion\":0,\"status\":\"CANCELLED\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"))
-                .andExpect(jsonPath("$.completedAt").value(org.hamcrest.Matchers.nullValue()));
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.completedAt").value(org.hamcrest.Matchers.nullValue()))
+                .andReturn().getResponse().getContentAsString();
 
         mockMvc.perform(patch(basePath + "/{taskId}", data.taskId())
                         .session(session)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of(
+                                "expectedVersion", 1,
                                 "title", "  Reassigned task  ",
                                 "status", "DONE",
                                 "assigneeId", replacement.getId().toString(),
@@ -152,6 +156,7 @@ class TaskControllerIntegrationTest {
                 .andExpect(jsonPath("$.description").value("Task description"))
                 .andExpect(jsonPath("$.priority").value("MEDIUM"))
                 .andExpect(jsonPath("$.status").value("DONE"))
+                .andExpect(jsonPath("$.version").value(2))
                 .andExpect(jsonPath("$.completedAt").isNotEmpty())
                 .andExpect(jsonPath("$.assigneeId").value(replacement.getId().toString()))
                 .andExpect(jsonPath("$.position").value(5));
@@ -160,10 +165,11 @@ class TaskControllerIntegrationTest {
                         .session(session)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"status\":\"IN_PROGRESS\",\"assigneeId\":null,"
+                        .content("{\"expectedVersion\":2,\"status\":\"IN_PROGRESS\",\"assigneeId\":null,"
                                 + "\"description\":null,\"dueDate\":null}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.version").value(3))
                 .andExpect(jsonPath("$.completedAt").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.assigneeId").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.description").value(org.hamcrest.Matchers.nullValue()))
@@ -186,6 +192,7 @@ class TaskControllerIntegrationTest {
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of(
+                                "expectedVersion", 0,
                                 "title", "Collaborative edit",
                                 "description", "Updated",
                                 "status", "DONE",
@@ -204,6 +211,7 @@ class TaskControllerIntegrationTest {
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of(
+                                "expectedVersion", 1,
                                 "title", "Must not partially apply",
                                 "assigneeId", target.getId().toString()
                         ))))
@@ -246,14 +254,14 @@ class TaskControllerIntegrationTest {
                         .session(session)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of("assigneeId", replacementAssignee.getId().toString()))))
+                        .content(json(Map.of("expectedVersion", 0, "assigneeId", replacementAssignee.getId().toString()))))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(patch(basePath + "/{taskId}", data.taskId())
                         .session(session)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"assigneeId\":null}"))
+                        .content("{\"expectedVersion\":0,\"assigneeId\":null}"))
                 .andExpect(status().isForbidden());
 
         entityManager.flush();
@@ -300,7 +308,7 @@ class TaskControllerIntegrationTest {
                             .session(session)
                             .with(csrf())
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(json(Map.of("assigneeId", invalidAssigneeId))))
+                            .content(json(Map.of("expectedVersion", 0, "assigneeId", invalidAssigneeId))))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.detail").value("Resource not found"));
         }
@@ -352,7 +360,7 @@ class TaskControllerIntegrationTest {
                         .session(session)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of("title", "Cross-tenant edit"))))
+                        .content(json(Map.of("expectedVersion", 0, "title", "Cross-tenant edit"))))
                 .andExpect(status().isNotFound());
         mockMvc.perform(get(basePath(data.organizationId(), data.workspaceId(), foreignProject.getId()))
                         .session(session))
@@ -495,7 +503,7 @@ class TaskControllerIntegrationTest {
                         .session(session)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of("title", "Denied"))))
+                        .content(json(Map.of("expectedVersion", 0, "title", "Denied"))))
                 .andExpect(status().isForbidden());
 
         entityManager.flush();

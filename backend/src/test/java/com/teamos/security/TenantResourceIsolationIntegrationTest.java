@@ -415,6 +415,7 @@ class TenantResourceIsolationIntegrationTest {
 
     private TaskUpdateCommand taskUpdate(String title) {
         return new TaskUpdateCommand(
+                0L,
                 true,
                 title,
                 true,

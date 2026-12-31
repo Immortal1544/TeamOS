@@ -135,6 +135,7 @@ class TaskAssignmentConcurrencyIntegrationTest {
                         fixture.projectId(),
                         fixture.taskId(),
                         new TaskUpdateCommand(
+                                0L,
                                 false, null,
                                 false, null,
                                 false, null,

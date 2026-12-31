@@ -120,6 +120,7 @@ public class TaskController {
     ) {
         return new TaskResponse(
                 task.getId(),
+                task.getVersion(),
                 organizationId,
                 workspaceId,
                 projectId,

@@ -365,6 +365,7 @@ class TaskNotificationTransactionIntegrationTest {
 
     private static TaskUpdateCommand assignmentUpdate(UUID assigneeId) {
         return new TaskUpdateCommand(
+                0L,
                 false, null,
                 false, null,
                 false, null,

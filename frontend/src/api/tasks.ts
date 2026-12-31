@@ -5,6 +5,7 @@ export type TaskPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
 
 export interface Task {
   id: string;
+  version: number;
   organizationId: string;
   workspaceId: string;
   projectId: string;
@@ -30,6 +31,7 @@ export interface CreateTaskRequest {
 }
 
 export interface UpdateTaskRequest {
+  expectedVersion: number;
   title?: string;
   description?: string | null;
   status?: TaskStatus;

@@ -30,6 +30,7 @@ export function TaskDetailsPanel({ task, canAssign, organizationId, saving, erro
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
   const [dueDate, setDueDate] = useState(task.dueDate ?? "");
   const [assigneeId, setAssigneeId] = useState(task.assigneeId ?? "");
+  const [baseVersion, setBaseVersion] = useState(task.version);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const dialogRef = useDialogAccessibility<HTMLElement>(onClose, saving);
@@ -41,9 +42,16 @@ export function TaskDetailsPanel({ task, canAssign, organizationId, saving, erro
     setPriority(task.priority);
     setDueDate(task.dueDate ?? "");
     setAssigneeId(task.assigneeId ?? "");
+    setBaseVersion(task.version);
     setValidationError(null);
     setDraftNotice(null);
   }, [task.id]);
+
+  // Update base version when task version changes (after successful save)
+  // without resetting form fields (preserving draft)
+  useEffect(() => {
+    setBaseVersion(task.version);
+  }, [task.version]);
 
   function reloadServerValues() {
     if (!conflict?.latestTask) return;
@@ -53,6 +61,7 @@ export function TaskDetailsPanel({ task, canAssign, organizationId, saving, erro
     setPriority(conflict.latestTask.priority);
     setDueDate(conflict.latestTask.dueDate ?? "");
     setAssigneeId(conflict.latestTask.assigneeId ?? "");
+    setBaseVersion(conflict.latestTask.version);
     setValidationError(null);
     setDraftNotice("Server values loaded. Your previous draft was replaced by your choice.");
     onReloadServer();
@@ -75,6 +84,7 @@ export function TaskDetailsPanel({ task, canAssign, organizationId, saving, erro
       return;
     }
     const update: UpdateTaskRequest = {
+      expectedVersion: baseVersion,
       title: cleanTitle,
       description: description || null,
       status,

@@ -205,7 +205,7 @@ export function ProjectTasksPage({ workspaceId, projectId }: { workspaceId: stri
       {actionError && !selectedTask && <p role="alert" className="rounded-lg border border-rose-900/60 bg-rose-950/30 px-4 py-3 text-sm text-rose-200">{actionError}</p>}
       {currentState.status === "loaded" && tasks.length === 0 && <PanelMessage>This project has no tasks yet. Create one to get started.</PanelMessage>}
       {currentState.status === "loaded" && view === "board" && (
-        <TaskBoard tasks={visibleTasks} updatingIds={updatingIds} onSelect={(task) => { setSelectedTaskId(task.id); setActionError(null); setConflictState(null); }} onStatusChange={(task, status) => { void updateTask(task.id, { status }).catch(() => undefined); }} />
+        <TaskBoard tasks={visibleTasks} updatingIds={updatingIds} onSelect={(task) => { setSelectedTaskId(task.id); setActionError(null); setConflictState(null); }} onStatusChange={(task, status) => { void updateTask(task.id, { expectedVersion: task.version, status }).catch(() => undefined); }} />
       )}
       {currentState.status === "loaded" && view === "list" && (
         <TaskList tasks={visibleTasks} onSelect={(task) => { setSelectedTaskId(task.id); setActionError(null); setConflictState(null); }} sort={sort} onSortChange={setSort} />

@@ -16,6 +16,7 @@ import com.teamos.security.CurrentUserProvider;
 import com.teamos.task.entity.Task;
 import com.teamos.task.entity.TaskPriority;
 import com.teamos.task.entity.TaskStatus;
+import com.teamos.task.exception.TaskVersionConflictException;
 import com.teamos.task.repository.TaskRepository;
 import com.teamos.user.entity.User;
 import org.springframework.stereotype.Service;
@@ -151,6 +152,11 @@ public class TaskService {
         authorizationService.requirePermission(organizationId, OrganizationPermission.READ_RESOURCES);
         requireProject(organizationId, workspaceId, projectId);
         Task task = findScopedTask(organizationId, workspaceId, projectId, taskId);
+
+        // Validate client-supplied expected version against current entity version
+        if (task.getVersion() != update.expectedVersion()) {
+            throw new TaskVersionConflictException(update.expectedVersion(), task.getVersion());
+        }
 
         User assignee = null;
         if (update.assigneeProvided()) {
