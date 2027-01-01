@@ -13,6 +13,7 @@ import com.teamos.organization.entity.Organization;
 import com.teamos.organization.entity.OrganizationStatus;
 import com.teamos.organization.repository.OrganizationRepository;
 import com.teamos.security.CurrentUserProvider;
+import com.teamos.user.entity.EmailVerificationSource;
 import com.teamos.user.entity.User;
 import com.teamos.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
@@ -61,6 +62,15 @@ class OrganizationInvitationAcceptanceServiceTest {
         order.verify(fixture.invitationRepository).findByTokenHashForUpdate(fixture.tokenHash);
         verify(fixture.membershipRepository).saveAndFlush(any(Membership.class));
         verify(fixture.invitation).accept(any(Instant.class));
+
+        var verificationOrder = inOrder(fixture.invitation, fixture.userRepository);
+        verificationOrder.verify(fixture.invitation).accept(any(Instant.class));
+        verificationOrder.verify(fixture.userRepository).markEmailVerifiedIfUnverified(
+                eq(fixture.userId),
+                any(Instant.class),
+                eq(EmailVerificationSource.INVITATION),
+                any(Instant.class)
+        );
     }
 
     @Test
@@ -120,6 +130,8 @@ class OrganizationInvitationAcceptanceServiceTest {
         verify(fixture.invitation).expire(any(Instant.class));
         verify(fixture.membershipRepository, never()).saveAndFlush(any(Membership.class));
         verify(fixture.invitation, never()).accept(any(Instant.class));
+        verify(fixture.userRepository, never()).markEmailVerifiedIfUnverified(
+                any(), any(), any(), any());
     }
 
     @Test
@@ -135,6 +147,8 @@ class OrganizationInvitationAcceptanceServiceTest {
 
         verify(fixture.membershipRepository, never()).saveAndFlush(any(Membership.class));
         verify(fixture.invitation, never()).accept(any(Instant.class));
+        verify(fixture.userRepository, never()).markEmailVerifiedIfUnverified(
+                any(), any(), any(), any());
     }
 
     @Test
@@ -151,6 +165,8 @@ class OrganizationInvitationAcceptanceServiceTest {
         verify(fixture.userRepository, never()).findById(fixture.userId);
         verify(fixture.membershipRepository, never())
                 .findByUserIdAndOrganizationId(fixture.userId, fixture.organizationId);
+        verify(fixture.userRepository, never()).markEmailVerifiedIfUnverified(
+                any(), any(), any(), any());
     }
 
     @Test
@@ -171,6 +187,8 @@ class OrganizationInvitationAcceptanceServiceTest {
 
         verify(fixture.membershipRepository, never()).saveAndFlush(any(Membership.class));
         verify(fixture.invitation, never()).accept(any(Instant.class));
+        verify(fixture.userRepository, never()).markEmailVerifiedIfUnverified(
+                any(), any(), any(), any());
     }
 
     @Test
@@ -194,6 +212,8 @@ class OrganizationInvitationAcceptanceServiceTest {
         );
 
         verify(fixture.invitation, never()).accept(any(Instant.class));
+        verify(fixture.userRepository, never()).markEmailVerifiedIfUnverified(
+                any(), any(), any(), any());
     }
 
     private static final class Fixture {
@@ -228,7 +248,8 @@ class OrganizationInvitationAcceptanceServiceTest {
                 organizationRepository,
                 membershipRepository,
                 outboxRepository,
-                entityManager
+                entityManager,
+                userRepository
         );
         private final OrganizationInvitationAcceptanceService service =
                 new OrganizationInvitationAcceptanceService(

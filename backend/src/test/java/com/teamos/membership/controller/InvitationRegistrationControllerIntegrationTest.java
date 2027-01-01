@@ -18,6 +18,7 @@ import com.teamos.membership.service.OrganizationInvitationTokenService;
 import com.teamos.membership.support.PostgreSqlAdvisoryLockTestSupport;
 import com.teamos.organization.entity.Organization;
 import com.teamos.organization.entity.OrganizationStatus;
+import com.teamos.user.entity.EmailVerificationSource;
 import com.teamos.user.entity.User;
 import com.teamos.user.repository.UserRepository;
 import com.teamos.user.service.UserService;
@@ -72,6 +73,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -232,6 +234,8 @@ class InvitationRegistrationControllerIntegrationTest {
         assertFalse(result.getResponse().getContentAsString().contains(PASSWORD));
         User user = userRepository.findByEmailIgnoreCase(fixture.email()).orElseThrow();
         assertEquals(fixture.email(), user.getEmail());
+        assertEquals(EmailVerificationSource.INVITATION, user.getEmailVerificationSource());
+        assertNotNull(user.getEmailVerifiedAt());
         assertTrue(passwordEncoder.matches(
                 PASSWORD,
                 userRepository.findCredentialsByEmail(fixture.email()).orElseThrow().getPasswordHash()

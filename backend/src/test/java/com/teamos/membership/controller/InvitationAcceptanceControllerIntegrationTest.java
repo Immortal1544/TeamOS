@@ -19,7 +19,9 @@ import com.teamos.membership.support.PostgreSqlAdvisoryLockTestSupport;
 import com.teamos.organization.entity.Organization;
 import com.teamos.organization.entity.OrganizationStatus;
 import com.teamos.security.TeamOsPrincipal;
+import com.teamos.user.entity.EmailVerificationSource;
 import com.teamos.user.entity.User;
+import com.teamos.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.AfterEach;
@@ -47,19 +49,29 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 
 import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -101,6 +113,9 @@ class InvitationAcceptanceControllerIntegrationTest {
     @MockitoSpyBean
     private OrganizationInvitationRepository invitationRepository;
 
+    @MockitoSpyBean
+    private UserRepository userRepository;
+
     private MockMvc mockMvc;
 
     @Autowired
@@ -132,7 +147,7 @@ class InvitationAcceptanceControllerIntegrationTest {
     @AfterEach
     void cleanUp() {
         SecurityContextHolder.clearContext();
-        reset(organizationEmailLockService, membershipRepository, invitationRepository);
+        reset(organizationEmailLockService, membershipRepository, invitationRepository, userRepository);
         inTransaction(() -> {
             for (Fixture fixture : List.copyOf(fixtures)) {
                 entityManager.createQuery("""
@@ -192,6 +207,124 @@ class InvitationAcceptanceControllerIntegrationTest {
         Membership member = membership(fixture).orElseThrow();
         assertEquals(MembershipRole.MEMBER, member.getRole());
         assertEquals(MembershipStatus.ACTIVE, member.getStatus());
+        User invited = user(fixture.invitedUserId());
+        assertEquals(EmailVerificationSource.INVITATION, invited.getEmailVerificationSource());
+        assertNotNull(invited.getEmailVerifiedAt());
+        assertUnverified(fixture.ownerId());
+        assertUnverified(fixture.otherUserId());
+    }
+
+    @Test
+    void acceptanceKeepsExistingVerificationMetadata() {
+        Fixture fixture = createFixture(
+                OrganizationInvitationStatus.PENDING,
+                OrganizationStatus.ACTIVE,
+                Instant.now().plusSeconds(3600),
+                null
+        );
+        Instant originallyVerifiedAt = Instant.parse("2020-01-01T00:00:00Z");
+        inTransaction(() -> userRepository.markEmailVerifiedIfUnverified(
+                fixture.invitedUserId(),
+                originallyVerifiedAt,
+                EmailVerificationSource.GRANDFATHERED,
+                originallyVerifiedAt
+        ));
+
+        asAuthenticated(
+                fixture.invitedUserId(),
+                () -> acceptanceService.accept(fixture.rawToken())
+        );
+
+        assertEquals(OrganizationInvitationStatus.ACCEPTED, invitationStatus(fixture));
+        User invited = user(fixture.invitedUserId());
+        assertEquals(originallyVerifiedAt, invited.getEmailVerifiedAt());
+        assertEquals(EmailVerificationSource.GRANDFATHERED, invited.getEmailVerificationSource());
+        assertEquals(originallyVerifiedAt, invited.getUpdatedAt());
+    }
+
+    @Test
+    void verificationFailureRollsBackMembershipAndInvitationAcceptance() {
+        Fixture fixture = createFixture(
+                OrganizationInvitationStatus.PENDING,
+                OrganizationStatus.ACTIVE,
+                Instant.now().plusSeconds(3600),
+                null
+        );
+        doThrow(new IllegalStateException("Simulated verification failure"))
+                .when(userRepository)
+                .markEmailVerifiedIfUnverified(any(), any(), any(), any());
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> asAuthenticated(
+                        fixture.invitedUserId(),
+                        () -> acceptanceService.accept(fixture.rawToken())
+                )
+        );
+
+        assertEquals(OrganizationInvitationStatus.PENDING, invitationStatus(fixture));
+        assertTrue(membership(fixture).isEmpty());
+        assertUnverified(fixture.invitedUserId());
+    }
+
+    @Test
+    @Timeout(value = 150, unit = TimeUnit.SECONDS)
+    void concurrentAcceptancesForOneUserKeepTheFirstVerification() throws Exception {
+        Fixture first = createFixture(
+                OrganizationInvitationStatus.PENDING,
+                OrganizationStatus.ACTIVE,
+                Instant.now().plusSeconds(3600),
+                null
+        );
+        Fixture second = createFixture(
+                OrganizationInvitationStatus.PENDING,
+                OrganizationStatus.ACTIVE,
+                Instant.now().plusSeconds(3600),
+                null
+        );
+        inTransaction(() -> entityManager.createQuery("""
+                        update OrganizationInvitation invitation
+                        set invitation.emailNormalized = :email
+                        where invitation.id = :invitationId
+                        """)
+                .setParameter("email", first.email())
+                .setParameter("invitationId", second.invitationId())
+                .executeUpdate());
+        // The shared user also joins the second organization, so that one is cleaned up first.
+        fixtures.remove(second);
+        fixtures.add(0, second);
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            // The first acceptance stays uncommitted, holding the user row, until the
+            // second one is demonstrably blocked behind it.
+            var waiting = inTransaction(() -> {
+                int holderPid = PostgreSqlAdvisoryLockTestSupport
+                        .currentTransactionBackendPid(jdbcTemplate(), dataSource());
+                asAuthenticated(
+                        first.invitedUserId(),
+                        () -> acceptanceService.accept(first.rawToken())
+                );
+                Instant firstVerifiedAt = entityManager.createQuery(
+                                "select u.emailVerifiedAt from User u where u.id = :id",
+                                Instant.class
+                        )
+                        .setParameter("id", first.invitedUserId())
+                        .getSingleResult();
+                Future<String> secondOutcome = executor.submit(
+                        () -> acceptAs(first.invitedUserId(), second.rawToken())
+                );
+                awaitBackendBlockedBy(holderPid);
+                return Map.entry(firstVerifiedAt, secondOutcome);
+            });
+
+            assertEquals("ACCEPTED", waiting.getValue().get(30, TimeUnit.SECONDS));
+            assertEquals(OrganizationInvitationStatus.ACCEPTED, invitationStatus(first));
+            assertEquals(OrganizationInvitationStatus.ACCEPTED, invitationStatus(second));
+            assertEquals(waiting.getKey(), user(first.invitedUserId()).getEmailVerifiedAt());
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
@@ -253,6 +386,7 @@ class InvitationAcceptanceControllerIntegrationTest {
         assertEquals(objectMapper.readTree(mismatch), objectMapper.readTree(unknown));
         assertEquals(OrganizationInvitationStatus.PENDING, invitationStatus(fixture));
         assertTrue(membership(fixture).isEmpty());
+        assertUnverified(fixture.invitedUserId());
     }
 
     @Test
@@ -279,6 +413,7 @@ class InvitationAcceptanceControllerIntegrationTest {
         assertUnavailable(revoked);
         assertUnavailable(accepted);
         assertUnavailable(inactive);
+        fixtures.forEach(created -> assertUnverified(created.invitedUserId()));
     }
 
     @Test
@@ -299,6 +434,7 @@ class InvitationAcceptanceControllerIntegrationTest {
 
         assertEquals(OrganizationInvitationStatus.EXPIRED, invitationStatus(fixture));
         assertTrue(membership(fixture).isEmpty());
+        assertUnverified(fixture.invitedUserId());
     }
 
     @Test
@@ -324,6 +460,7 @@ class InvitationAcceptanceControllerIntegrationTest {
             assertEquals(OrganizationInvitationStatus.PENDING, invitationStatus(fixture));
             assertEquals(existingStatus, membership(fixture).orElseThrow().getStatus());
         }
+        fixtures.forEach(created -> assertUnverified(created.invitedUserId()));
     }
 
     @Test
@@ -348,6 +485,7 @@ class InvitationAcceptanceControllerIntegrationTest {
 
         assertEquals(OrganizationInvitationStatus.PENDING, invitationStatus(fixture));
         assertTrue(membership(fixture).isEmpty());
+        assertUnverified(fixture.invitedUserId());
     }
 
     @Test
@@ -389,6 +527,7 @@ class InvitationAcceptanceControllerIntegrationTest {
 
         assertEquals(OrganizationInvitationStatus.PENDING, invitationStatus(fixture));
         assertTrue(membership(fixture).isEmpty());
+        assertUnverified(fixture.invitedUserId());
     }
 
     @Test
@@ -709,6 +848,35 @@ class InvitationAcceptanceControllerIntegrationTest {
                 .setParameter("userId", fixture.invitedUserId())
                 .setParameter("organizationId", fixture.organizationId())
                 .getSingleResult());
+    }
+
+    private User user(UUID userId) {
+        return inTransaction(() -> entityManager.find(User.class, userId));
+    }
+
+    private void assertUnverified(UUID userId) {
+        User user = user(userId);
+        assertNull(user.getEmailVerifiedAt());
+        assertNull(user.getEmailVerificationSource());
+    }
+
+    /** Uses its own connection: statistics views are frozen inside an open transaction. */
+    private void awaitBackendBlockedBy(int holderPid) throws SQLException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        try (Connection connection = dataSource().getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "select 1 from pg_stat_activity where ? = any(pg_blocking_pids(pid))")) {
+            statement.setInt(1, holderPid);
+            while (System.nanoTime() < deadline) {
+                try (ResultSet blocked = statement.executeQuery()) {
+                    if (blocked.next()) {
+                        return;
+                    }
+                }
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+            }
+        }
+        throw new AssertionError("Second acceptance never waited on the first transaction");
     }
 
     private <T> T inTransaction(Callable<T> work) {

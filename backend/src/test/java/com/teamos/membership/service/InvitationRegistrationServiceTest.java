@@ -12,7 +12,9 @@ import com.teamos.membership.repository.OrganizationInvitationRepository;
 import com.teamos.organization.entity.Organization;
 import com.teamos.organization.entity.OrganizationStatus;
 import com.teamos.organization.repository.OrganizationRepository;
+import com.teamos.user.entity.EmailVerificationSource;
 import com.teamos.user.entity.User;
+import com.teamos.user.repository.UserRepository;
 import com.teamos.user.service.UserService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
@@ -60,6 +62,12 @@ class InvitationRegistrationServiceTest {
         );
         verify(fixture.membershipRepository).saveAndFlush(any(Membership.class));
         verify(fixture.invitation).accept(any(Instant.class));
+        verify(fixture.userRepository).markEmailVerifiedIfUnverified(
+                eq(fixture.userId),
+                any(Instant.class),
+                eq(EmailVerificationSource.INVITATION),
+                any(Instant.class)
+        );
     }
 
     @Test
@@ -158,6 +166,7 @@ class InvitationRegistrationServiceTest {
                 mock(InvitationEmailOutboxRepository.class);
         private final EntityManager entityManager = mock(EntityManager.class);
         private final UserService userService = mock(UserService.class);
+        private final UserRepository userRepository = mock(UserRepository.class);
         private final PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
         private final OrganizationInvitation invitation = mock(OrganizationInvitation.class);
         private final Organization organization = mock(Organization.class);
@@ -176,7 +185,8 @@ class InvitationRegistrationServiceTest {
                     organizationRepository,
                     membershipRepository,
                     outboxRepository,
-                    entityManager
+                    entityManager,
+                    userRepository
             );
             service = new InvitationRegistrationService(workflow, userService, passwordEncoder);
             when(passwordEncoder.encode("correct horse battery staple"))

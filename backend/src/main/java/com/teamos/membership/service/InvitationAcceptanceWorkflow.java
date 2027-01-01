@@ -13,7 +13,9 @@ import com.teamos.membership.repository.OrganizationInvitationRepository;
 import com.teamos.organization.entity.Organization;
 import com.teamos.organization.entity.OrganizationStatus;
 import com.teamos.organization.repository.OrganizationRepository;
+import com.teamos.user.entity.EmailVerificationSource;
 import com.teamos.user.entity.User;
+import com.teamos.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
@@ -33,6 +35,7 @@ final class InvitationAcceptanceWorkflow {
     private final MembershipRepository membershipRepository;
     private final InvitationEmailOutboxRepository outboxRepository;
     private final EntityManager entityManager;
+    private final UserRepository userRepository;
 
     InvitationAcceptanceWorkflow(
             OrganizationInvitationTokenService tokenService,
@@ -41,7 +44,8 @@ final class InvitationAcceptanceWorkflow {
             OrganizationRepository organizationRepository,
             MembershipRepository membershipRepository,
             InvitationEmailOutboxRepository outboxRepository,
-            EntityManager entityManager
+            EntityManager entityManager,
+            UserRepository userRepository
     ) {
         this.tokenService = Objects.requireNonNull(tokenService, "Token service must not be null");
         this.invitationRepository = Objects.requireNonNull(
@@ -65,6 +69,7 @@ final class InvitationAcceptanceWorkflow {
                 "Invitation email outbox repository must not be null"
         );
         this.entityManager = Objects.requireNonNull(entityManager, "Entity manager must not be null");
+        this.userRepository = Objects.requireNonNull(userRepository, "User repository must not be null");
     }
 
     InvitationLocator locate(String rawToken) {
@@ -130,6 +135,15 @@ final class InvitationAcceptanceWorkflow {
 
         invitation.invitation().accept(invitation.now());
         cancelEligibleDelivery(invitation.invitation());
+
+        // Accepting the emailed token proves ownership of the address. Keep this last: every
+        // precondition has passed, and the user row is the final lock this transaction takes.
+        userRepository.markEmailVerifiedIfUnverified(
+                user.getId(),
+                invitation.now(),
+                EmailVerificationSource.INVITATION,
+                Instant.now()
+        );
     }
 
     private void cancelEligibleDelivery(OrganizationInvitation invitation) {
