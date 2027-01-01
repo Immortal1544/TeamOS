@@ -85,6 +85,10 @@ class ConcurrentMembershipAdditionIntegrationTest {
                     allowFirstToProceed.await();
                     return null;
                 }
+                // Arrival order is not lock order: request the lock only after the holder has it.
+                if (!firstLockAcquired.await(15, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Holder did not acquire the advisory lock");
+                }
                 int backendPid = PostgreSqlAdvisoryLockTestSupport
                         .currentTransactionBackendPid(jdbcTemplate, dataSource);
                 waiterBackendPid.set(backendPid);
