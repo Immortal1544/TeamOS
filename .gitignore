@@ -22,3 +22,9 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
+# Log files
+*.log
+
+
+# Local Claude Code settings
+.claude/settings.local.json
