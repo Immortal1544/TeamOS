@@ -1,5 +1,6 @@
 package com.teamos.membership.service;
 
+import com.teamos.auth.repository.EmailVerificationRepository;
 import com.teamos.membership.crypto.InvitationEncryptionProperties;
 import com.teamos.membership.crypto.InvitationTokenEncryptionService;
 import com.teamos.membership.entity.InvitationEmailOutboxStatus;
@@ -19,6 +20,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -36,6 +38,9 @@ class InvitationEncryptionKeyRetirementServiceTest {
     @Mock
     private InvitationEmailOutboxRepository outboxRepository;
 
+    @Mock
+    private EmailVerificationRepository emailVerificationRepository;
+
     private InvitationEncryptionKeyRetirementService retirementService;
 
     @BeforeEach
@@ -46,6 +51,7 @@ class InvitationEncryptionKeyRetirementServiceTest {
         properties.setPreviousKeys(Map.of("previous-v1", encodedKey((byte) 2)));
         retirementService = new InvitationEncryptionKeyRetirementService(
                 outboxRepository,
+                emailVerificationRepository,
                 new InvitationTokenEncryptionService(properties)
         );
     }
@@ -127,6 +133,54 @@ class InvitationEncryptionKeyRetirementServiceTest {
                 DataAccessResourceFailureException.class,
                 () -> retirementService.assertSafeToRetire("previous-v1")
         );
+    }
+
+    @Test
+    void keyReferencedOnlyByAnEmailVerificationCannotBeRetired() {
+        when(emailVerificationRepository
+                .existsByEncryptionKeyIdAndTokenCiphertextIsNotNull("previous-v1"))
+                .thenReturn(true);
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> retirementService.assertSafeToRetire("previous-v1")
+        );
+    }
+
+    @Test
+    void keyUnusedByBothTablesIsSafe() {
+        assertDoesNotThrow(() -> retirementService.assertSafeToRetire("previous-v1"));
+
+        verify(outboxRepository).existsByEncryptionKeyIdAndStatusInAndTokenCiphertextIsNotNull(
+                "previous-v1",
+                TOKEN_RETAINING_STATUSES
+        );
+        verify(emailVerificationRepository)
+                .existsByEncryptionKeyIdAndTokenCiphertextIsNotNull("previous-v1");
+    }
+
+    @Test
+    void verificationRepositoryFailurePropagatesInsteadOfReportingKeySafe() {
+        when(emailVerificationRepository
+                .existsByEncryptionKeyIdAndTokenCiphertextIsNotNull("previous-v1"))
+                .thenThrow(new DataAccessResourceFailureException("database unavailable"));
+
+        assertThrows(
+                DataAccessResourceFailureException.class,
+                () -> retirementService.assertSafeToRetire("previous-v1")
+        );
+    }
+
+    @Test
+    void invalidKeyIdsQueryNeitherTable() {
+        for (String keyId : new String[] {"active-v1", "unknown-v1", "bad key id"}) {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> retirementService.assertSafeToRetire(keyId)
+            );
+        }
+
+        verifyNoInteractions(outboxRepository, emailVerificationRepository);
     }
 
     private static String encodedKey(byte value) {
