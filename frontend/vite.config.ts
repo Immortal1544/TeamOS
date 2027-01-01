@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 declare const process: { env: Record<string, string | undefined> };
@@ -17,6 +17,13 @@ export default defineConfig({
         ws: true,
       },
     },
+  },
+  test: {
+    environment: "jsdom",
+    setupFiles: "./src/test/setup.ts",
+    restoreMocks: true,
+    // Keep request URLs relative, regardless of any local .env value.
+    env: { VITE_API_BASE_URL: "" },
   },
 });
 
