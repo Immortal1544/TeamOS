@@ -57,7 +57,7 @@ class TaskOptimisticLockingApiTest {
                         taskId
                 )
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"assigneeId\":\"" + assigneeId + "\"}"))
+                        .content("{\"expectedVersion\":0,\"assigneeId\":\"" + assigneeId + "\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.status").value(409))
                 .andExpect(jsonPath("$.detail")

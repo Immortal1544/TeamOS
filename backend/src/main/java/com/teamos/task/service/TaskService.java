@@ -153,24 +153,22 @@ public class TaskService {
         requireProject(organizationId, workspaceId, projectId);
         Task task = findScopedTask(organizationId, workspaceId, projectId, taskId);
 
+        // Authorize before comparing versions so unauthorized callers get 403, not 409
+        authorizationService.requirePermission(
+                organizationId,
+                update.assigneeProvided()
+                        ? OrganizationPermission.MANAGE_RESOURCES
+                        : OrganizationPermission.COLLABORATE_ON_TASKS
+        );
+
         // Validate client-supplied expected version against current entity version
         if (task.getVersion() != update.expectedVersion()) {
             throw new TaskVersionConflictException(update.expectedVersion(), task.getVersion());
         }
 
-        User assignee = null;
-        if (update.assigneeProvided()) {
-            authorizationService.requirePermission(
-                    organizationId,
-                    OrganizationPermission.MANAGE_RESOURCES
-            );
-            assignee = resolveAssignee(organizationId, update.assigneeId());
-        } else {
-            authorizationService.requirePermission(
-                    organizationId,
-                    OrganizationPermission.COLLABORATE_ON_TASKS
-            );
-        }
+        User assignee = update.assigneeProvided()
+                ? resolveAssignee(organizationId, update.assigneeId())
+                : null;
 
         String oldTitle = task.getTitle();
         String oldDescription = task.getDescription();
