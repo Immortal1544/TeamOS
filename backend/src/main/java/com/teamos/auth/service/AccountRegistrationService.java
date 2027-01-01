@@ -2,6 +2,7 @@ package com.teamos.auth.service;
 
 import com.teamos.auth.dto.RegistrationRequest;
 import com.teamos.auth.dto.RegistrationResponse;
+import com.teamos.auth.entity.EmailVerificationIssueReason;
 import com.teamos.auth.exception.InvalidRegistrationException;
 import com.teamos.auth.exception.RegistrationConflictException;
 import com.teamos.membership.entity.Membership;
@@ -36,17 +37,20 @@ public class AccountRegistrationService {
     private final OrganizationService organizationService;
     private final MembershipService membershipService;
     private final PasswordEncoder passwordEncoder;
+    private final EmailVerificationIssuanceService emailVerificationIssuanceService;
 
     public AccountRegistrationService(
             UserService userService,
             OrganizationService organizationService,
             MembershipService membershipService,
-            PasswordEncoder passwordEncoder
+            PasswordEncoder passwordEncoder,
+            EmailVerificationIssuanceService emailVerificationIssuanceService
     ) {
         this.userService = userService;
         this.organizationService = organizationService;
         this.membershipService = membershipService;
         this.passwordEncoder = passwordEncoder;
+        this.emailVerificationIssuanceService = emailVerificationIssuanceService;
     }
 
     @Transactional
@@ -74,6 +78,7 @@ public class AccountRegistrationService {
                     slug
             );
             Membership membership = membershipService.createOwner(user, organization);
+            emailVerificationIssuanceService.issue(user, EmailVerificationIssueReason.REGISTRATION);
 
             return new RegistrationResponse(
                     new RegistrationResponse.UserSummary(user.getId(), user.getEmail()),

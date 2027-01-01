@@ -1,5 +1,6 @@
 package com.teamos.membership.service;
 
+import com.teamos.auth.repository.EmailVerificationRepository;
 import com.teamos.common.exception.TenantResourceNotFoundException;
 import com.teamos.membership.entity.Membership;
 import com.teamos.membership.entity.MembershipStatus;
@@ -38,6 +39,36 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class OrganizationInvitationAcceptanceServiceTest {
+
+    @Test
+    void newlyVerifyingAcceptanceInvalidatesThePendingVerification() {
+        Fixture fixture = new Fixture();
+        fixture.preparePendingInvitation(Instant.now().plusSeconds(3600));
+        when(fixture.userRepository.markEmailVerifiedIfUnverified(
+                any(), any(), any(), any()
+        )).thenReturn(1);
+        when(fixture.verificationRepository.currentDatabaseTimeEpochMillis())
+                .thenReturn(1_000L);
+
+        fixture.service.accept(fixture.rawToken);
+
+        var order = inOrder(fixture.userRepository, fixture.verificationRepository);
+        order.verify(fixture.userRepository).markEmailVerifiedIfUnverified(
+                eq(fixture.userId), any(), eq(EmailVerificationSource.INVITATION), any()
+        );
+        order.verify(fixture.verificationRepository)
+                .invalidateLiveByUserId(fixture.userId, Instant.ofEpochMilli(1_000L));
+    }
+
+    @Test
+    void acceptanceByAnAlreadyVerifiedUserLeavesVerificationRowsAlone() {
+        Fixture fixture = new Fixture();
+        fixture.preparePendingInvitation(Instant.now().plusSeconds(3600));
+
+        fixture.service.accept(fixture.rawToken);
+
+        verifyNoInteractions(fixture.verificationRepository);
+    }
 
     @Test
     void validAcceptanceUsesEmailLockBeforePessimisticInvitationReload() {
@@ -238,6 +269,8 @@ class OrganizationInvitationAcceptanceServiceTest {
         private final InvitationEmailOutboxRepository outboxRepository =
                 mock(InvitationEmailOutboxRepository.class);
         private final EntityManager entityManager = mock(EntityManager.class);
+        private final EmailVerificationRepository verificationRepository =
+                mock(EmailVerificationRepository.class);
         private final OrganizationInvitation invitation = mock(OrganizationInvitation.class);
         private final User user = mock(User.class);
         private final Organization organization = mock(Organization.class);
@@ -249,7 +282,8 @@ class OrganizationInvitationAcceptanceServiceTest {
                 membershipRepository,
                 outboxRepository,
                 entityManager,
-                userRepository
+                userRepository,
+                verificationRepository
         );
         private final OrganizationInvitationAcceptanceService service =
                 new OrganizationInvitationAcceptanceService(

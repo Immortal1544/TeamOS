@@ -1,0 +1,8 @@
+# Test-only overrides. Spring Boot gives classpath:/config/ precedence over the main
+# classpath:/application.yml, which it still loads.
+
+# Pinned so that an EMAIL_VERIFICATION_ENABLED variable in the shell cannot change test
+# behaviour. Tests that need issuance enable it with @TestPropertySource.
+teamos:
+  email-verification:
+    enabled: false

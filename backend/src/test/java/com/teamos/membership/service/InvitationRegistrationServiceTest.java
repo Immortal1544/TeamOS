@@ -186,7 +186,8 @@ class InvitationRegistrationServiceTest {
                     membershipRepository,
                     outboxRepository,
                     entityManager,
-                    userRepository
+                    userRepository,
+                    mock(com.teamos.auth.repository.EmailVerificationRepository.class)
             );
             service = new InvitationRegistrationService(workflow, userService, passwordEncoder);
             when(passwordEncoder.encode("correct horse battery staple"))

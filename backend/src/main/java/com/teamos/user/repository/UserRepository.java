@@ -31,6 +31,17 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             """)
     Optional<UserCredentialProjection> findCredentialsById(@Param("userId") UUID userId);
 
+    /**
+     * Locks the user row until the transaction ends and reports whether it is unverified.
+     * {@code FOR NO KEY UPDATE} stays compatible with the key-share locks that foreign key
+     * checks take, for example when a membership is inserted.
+     */
+    @Query(
+            value = "SELECT email_verified_at IS NULL FROM users WHERE id = :userId FOR NO KEY UPDATE",
+            nativeQuery = true
+    )
+    Optional<Boolean> lockAndCheckUnverified(@Param("userId") UUID userId);
+
     /** Returns 0 when the user is already verified, leaving the original metadata in place. */
     @Modifying(flushAutomatically = true)
     @Query("""

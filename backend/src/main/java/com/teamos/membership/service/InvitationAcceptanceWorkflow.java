@@ -1,5 +1,6 @@
 package com.teamos.membership.service;
 
+import com.teamos.auth.repository.EmailVerificationRepository;
 import com.teamos.common.exception.TenantResourceNotFoundException;
 import com.teamos.membership.entity.InvitationEmailOutbox;
 import com.teamos.membership.entity.Membership;
@@ -36,6 +37,7 @@ final class InvitationAcceptanceWorkflow {
     private final InvitationEmailOutboxRepository outboxRepository;
     private final EntityManager entityManager;
     private final UserRepository userRepository;
+    private final EmailVerificationRepository emailVerificationRepository;
 
     InvitationAcceptanceWorkflow(
             OrganizationInvitationTokenService tokenService,
@@ -45,7 +47,8 @@ final class InvitationAcceptanceWorkflow {
             MembershipRepository membershipRepository,
             InvitationEmailOutboxRepository outboxRepository,
             EntityManager entityManager,
-            UserRepository userRepository
+            UserRepository userRepository,
+            EmailVerificationRepository emailVerificationRepository
     ) {
         this.tokenService = Objects.requireNonNull(tokenService, "Token service must not be null");
         this.invitationRepository = Objects.requireNonNull(
@@ -70,6 +73,10 @@ final class InvitationAcceptanceWorkflow {
         );
         this.entityManager = Objects.requireNonNull(entityManager, "Entity manager must not be null");
         this.userRepository = Objects.requireNonNull(userRepository, "User repository must not be null");
+        this.emailVerificationRepository = Objects.requireNonNull(
+                emailVerificationRepository,
+                "Email verification repository must not be null"
+        );
     }
 
     InvitationLocator locate(String rawToken) {
@@ -137,13 +144,24 @@ final class InvitationAcceptanceWorkflow {
         cancelEligibleDelivery(invitation.invitation());
 
         // Accepting the emailed token proves ownership of the address. Keep this last: every
-        // precondition has passed, and the user row is the final lock this transaction takes.
-        userRepository.markEmailVerifiedIfUnverified(
+        // precondition has passed, and the locks follow the order user row, then verification
+        // rows, which token issuance also uses.
+        int newlyVerified = userRepository.markEmailVerifiedIfUnverified(
                 user.getId(),
                 invitation.now(),
                 EmailVerificationSource.INVITATION,
                 Instant.now()
         );
+        // A pending verification token is now redundant. This applies even when issuance is
+        // disabled, because rows may remain from when it was enabled.
+        if (newlyVerified == 1) {
+            emailVerificationRepository.invalidateLiveByUserId(
+                    user.getId(),
+                    Instant.ofEpochMilli(
+                            emailVerificationRepository.currentDatabaseTimeEpochMillis()
+                    )
+            );
+        }
     }
 
     private void cancelEligibleDelivery(OrganizationInvitation invitation) {

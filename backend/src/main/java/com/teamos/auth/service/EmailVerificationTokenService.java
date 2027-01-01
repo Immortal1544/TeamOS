@@ -1,0 +1,53 @@
+package com.teamos.auth.service;
+
+import org.springframework.stereotype.Component;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.Objects;
+
+@Component
+public class EmailVerificationTokenService {
+
+    private static final int TOKEN_BYTES = 32;
+
+    private final SecureRandom secureRandom;
+
+    public EmailVerificationTokenService() {
+        this.secureRandom = new SecureRandom();
+    }
+
+    public GeneratedToken generate() {
+        byte[] bytes = new byte[TOKEN_BYTES];
+        secureRandom.nextBytes(bytes);
+        String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        return new GeneratedToken(rawToken, hash(rawToken));
+    }
+
+    public String hash(String rawToken) {
+        Objects.requireNonNull(rawToken, "Raw token must not be null");
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(rawToken.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    public record GeneratedToken(String rawToken, String tokenHash) {
+        public GeneratedToken {
+            Objects.requireNonNull(rawToken, "Raw token must not be null");
+            Objects.requireNonNull(tokenHash, "Token hash must not be null");
+        }
+
+        @Override
+        public String toString() {
+            return "GeneratedToken[rawToken=<redacted>, tokenHash=<redacted>]";
+        }
+    }
+}

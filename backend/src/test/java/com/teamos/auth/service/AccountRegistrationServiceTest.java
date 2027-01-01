@@ -51,6 +51,9 @@ class AccountRegistrationServiceTest {
     @Mock
     private PasswordEncoder passwordEncoder;
 
+    @Mock
+    private EmailVerificationIssuanceService emailVerificationIssuanceService;
+
     @InjectMocks
     private AccountRegistrationService registrationService;
 
@@ -93,6 +96,8 @@ class AccountRegistrationServiceTest {
         verify(userService).createForRegistration("alice@example.com", PASSWORD_HASH);
         verify(organizationService).createActive("Acme Team", "team-42");
         verify(membershipService).createOwner(user, organization);
+        verify(emailVerificationIssuanceService)
+                .issue(user, com.teamos.auth.entity.EmailVerificationIssueReason.REGISTRATION);
     }
 
     @Test
