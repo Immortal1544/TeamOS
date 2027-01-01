@@ -20,6 +20,7 @@ public class ResendEmailAdapter {
 
     private static final String USER_AGENT = "TeamOS-Invitation-Outbox/1.0";
     private static final String IDEMPOTENCY_PREFIX = "teamos-invitation-outbox/";
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 256;
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
@@ -46,6 +47,17 @@ public class ResendEmailAdapter {
             throw new IllegalArgumentException("Delivery generation must not be negative");
         }
 
+        return send(request, idempotencyKey(outboxId, deliveryGeneration));
+    }
+
+    /**
+     * Sends with a caller-chosen idempotency key. The caller must keep the key stable across
+     * retries of one message and prefix it with its purpose so that features cannot collide.
+     */
+    public String send(ResendEmailRequest request, String idempotencyKey) {
+        Objects.requireNonNull(request, "Email request must not be null");
+        requireValidIdempotencyKey(idempotencyKey);
+
         try {
             return restClient.post()
                     .uri("/emails")
@@ -55,7 +67,7 @@ public class ResendEmailAdapter {
                             "Bearer " + properties.getResendApiKey()
                     )
                     .header(HttpHeaders.USER_AGENT, USER_AGENT)
-                    .header("Idempotency-Key", idempotencyKey(outboxId, deliveryGeneration))
+                    .header("Idempotency-Key", idempotencyKey)
                     .body(request)
                     .exchange((httpRequest, response) -> readResponse(response));
 
@@ -69,6 +81,15 @@ public class ResendEmailAdapter {
                     "Resend request failed",
                     exception
             );
+        }
+    }
+
+    private static void requireValidIdempotencyKey(String idempotencyKey) {
+        if (idempotencyKey == null
+                || idempotencyKey.isBlank()
+                || idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH
+                || idempotencyKey.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Idempotency key is invalid");
         }
     }
 

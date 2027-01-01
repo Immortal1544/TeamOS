@@ -1,36 +1,25 @@
 package com.teamos.membership.crypto;
 
+import com.teamos.common.crypto.AesGcmKeyRing;
+import com.teamos.common.crypto.EncryptedPayloadIntegrityException;
+import com.teamos.common.crypto.UnknownEncryptionKeyException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
-import java.util.Base64;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 @Component
 public class InvitationTokenEncryptionService {
 
-    private static final String TRANSFORMATION = "AES/GCM/NoPadding";
-    private static final String AES_ALGORITHM = "AES";
     private static final String AAD_CONTEXT = "teamos:organization-invitation-email-outbox:v1";
-    private static final int AES_KEY_BYTES = 32;
-    private static final int NONCE_BYTES = 12;
-    private static final int TAG_BITS = 128;
-    private static final int TAG_BYTES = TAG_BITS / Byte.SIZE;
-    private static final Pattern KEY_ID_PATTERN = Pattern.compile("[A-Za-z0-9._-]{1,100}");
+    private static final String INVALID_TOKEN = "Encrypted invitation token is invalid";
 
     private final InvitationEncryptionProperties properties;
     private final SecureRandom secureRandom;
-    private volatile KeyRing cachedKeyRing;
+    private volatile AesGcmKeyRing cachedKeyRing;
 
     @Autowired
     public InvitationTokenEncryptionService(InvitationEncryptionProperties properties) {
@@ -51,28 +40,29 @@ public class InvitationTokenEncryptionService {
     ) {
         Objects.requireNonNull(context, "Encryption context must not be null");
         Objects.requireNonNull(rawToken, "Raw token must not be null");
-        KeyRing keyRing = keyRing();
-        byte[] nonce = new byte[NONCE_BYTES];
-        secureRandom.nextBytes(nonce);
+        AesGcmKeyRing keyRing = keyRing();
         try {
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(
-                    Cipher.ENCRYPT_MODE,
-                    new SecretKeySpec(keyRing.activeKey(), AES_ALGORITHM),
-                    new GCMParameterSpec(TAG_BITS, nonce)
+            AesGcmKeyRing.Sealed sealed = keyRing.encrypt(
+                    rawToken.getBytes(StandardCharsets.UTF_8),
+                    additionalData(context)
             );
-            cipher.updateAAD(additionalData(context));
             return new EncryptedInvitationToken(
                     context,
-                    keyRing.activeKeyId(),
-                    nonce,
-                    cipher.doFinal(rawToken.getBytes(StandardCharsets.UTF_8))
+                    sealed.keyId(),
+                    sealed.nonce(),
+                    sealed.ciphertext()
             );
-        } catch (GeneralSecurityException exception) {
+        } catch (IllegalStateException exception) {
             throw new IllegalStateException("Invitation token encryption failed");
         }
     }
 
+    /**
+     * @throws UnknownEncryptionKeyException when the key ID is not configured
+     * @throws EncryptedPayloadIntegrityException when the payload is malformed or not authentic
+     * @throws IllegalStateException when the key ring configuration is invalid or the
+     *         cryptographic provider fails
+     */
     public String decrypt(
             InvitationEncryptionContext context,
             String keyId,
@@ -80,19 +70,22 @@ public class InvitationTokenEncryptionService {
             byte[] ciphertext
     ) {
         Objects.requireNonNull(context, "Encryption context must not be null");
-        validateEncryptedPayload(keyId, nonce, ciphertext);
-        byte[] key = keyRing().keyFor(keyId);
+        // A corrupt record is reported as such even when the key ring cannot be loaded.
+        if (!AesGcmKeyRing.isWellFormedPayload(keyId, nonce, ciphertext)) {
+            throw new EncryptedPayloadIntegrityException(INVALID_TOKEN);
+        }
+        AesGcmKeyRing keyRing = keyRing();
         try {
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(
-                    Cipher.DECRYPT_MODE,
-                    new SecretKeySpec(key, AES_ALGORITHM),
-                    new GCMParameterSpec(TAG_BITS, nonce)
+            return new String(
+                    keyRing.decrypt(keyId, nonce, ciphertext, additionalData(context)),
+                    StandardCharsets.UTF_8
             );
-            cipher.updateAAD(additionalData(context));
-            return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
-        } catch (GeneralSecurityException exception) {
-            throw new IllegalArgumentException("Encrypted invitation token is invalid");
+        } catch (UnknownEncryptionKeyException exception) {
+            throw new UnknownEncryptionKeyException(INVALID_TOKEN);
+        } catch (EncryptedPayloadIntegrityException exception) {
+            throw new EncryptedPayloadIntegrityException(INVALID_TOKEN);
+        } catch (IllegalStateException exception) {
+            throw new IllegalStateException("Invitation token decryption failed");
         }
     }
 
@@ -104,7 +97,7 @@ public class InvitationTokenEncryptionService {
      */
     public void validateConfiguredPreviousKey(String keyId) {
         String validatedKeyId = validateKeyId(keyId);
-        KeyRing keyRing = keyRing();
+        AesGcmKeyRing keyRing = keyRing();
         if (keyRing.activeKeyId().equals(validatedKeyId)) {
             throw new IllegalArgumentException("Active invitation encryption key cannot be retired");
         }
@@ -113,8 +106,8 @@ public class InvitationTokenEncryptionService {
         }
     }
 
-    private KeyRing keyRing() {
-        KeyRing current = cachedKeyRing;
+    private AesGcmKeyRing keyRing() {
+        AesGcmKeyRing current = cachedKeyRing;
         if (current != null) {
             return current;
         }
@@ -126,53 +119,24 @@ public class InvitationTokenEncryptionService {
         }
     }
 
-    private KeyRing loadKeyRing() {
+    private AesGcmKeyRing loadKeyRing() {
         try {
-            String activeKeyId = validateKeyId(properties.getActiveKeyId());
-            byte[] activeKey = decodeKey(properties.getActiveKeyBase64());
-            Map<String, byte[]> keys = new LinkedHashMap<>();
-            keys.put(activeKeyId, activeKey);
-
-            for (Map.Entry<String, String> previousKey : properties.getPreviousKeys().entrySet()) {
-                String previousKeyId = validateKeyId(previousKey.getKey());
-                if (keys.containsKey(previousKeyId)) {
-                    throw new IllegalArgumentException();
-                }
-                keys.put(previousKeyId, decodeKey(previousKey.getValue()));
-            }
-            return new KeyRing(activeKeyId, activeKey, keys);
+            return new AesGcmKeyRing(
+                    properties.getActiveKeyId(),
+                    properties.getActiveKeyBase64(),
+                    properties.getPreviousKeys(),
+                    secureRandom
+            );
         } catch (RuntimeException exception) {
             throw new IllegalStateException("Invitation token encryption configuration is invalid");
         }
     }
 
     private static String validateKeyId(String keyId) {
-        if (keyId == null || !KEY_ID_PATTERN.matcher(keyId).matches()) {
+        if (!AesGcmKeyRing.isValidKeyId(keyId)) {
             throw new IllegalArgumentException("Invitation encryption key ID is invalid");
         }
         return keyId;
-    }
-
-    private static byte[] decodeKey(String encodedKey) {
-        if (encodedKey == null || encodedKey.isBlank()) {
-            throw new IllegalArgumentException();
-        }
-        byte[] key = Base64.getDecoder().decode(encodedKey);
-        if (key.length != AES_KEY_BYTES) {
-            throw new IllegalArgumentException();
-        }
-        return key;
-    }
-
-    private static void validateEncryptedPayload(String keyId, byte[] nonce, byte[] ciphertext) {
-        if (keyId == null
-                || !KEY_ID_PATTERN.matcher(keyId).matches()
-                || nonce == null
-                || nonce.length != NONCE_BYTES
-                || ciphertext == null
-                || ciphertext.length < TAG_BYTES) {
-            throw new IllegalArgumentException("Encrypted invitation token is invalid");
-        }
     }
 
     private static byte[] additionalData(InvitationEncryptionContext context) {
@@ -218,31 +182,6 @@ public class InvitationTokenEncryptionService {
         @Override
         public String toString() {
             return "EncryptedInvitationToken[context=<redacted>, keyId=<redacted>, nonce=<redacted>, ciphertext=<redacted>]";
-        }
-    }
-
-    private record KeyRing(String activeKeyId, byte[] activeKey, Map<String, byte[]> keys) {
-        private KeyRing {
-            activeKey = activeKey.clone();
-            Map<String, byte[]> copiedKeys = new LinkedHashMap<>();
-            keys.forEach((keyId, key) -> copiedKeys.put(keyId, key.clone()));
-            keys = Map.copyOf(copiedKeys);
-        }
-
-        public byte[] activeKey() {
-            return activeKey.clone();
-        }
-
-        private byte[] keyFor(String keyId) {
-            byte[] key = keys.get(keyId);
-            if (key == null) {
-                throw new IllegalArgumentException("Encrypted invitation token is invalid");
-            }
-            return key.clone();
-        }
-
-        private boolean containsKeyId(String keyId) {
-            return keys.containsKey(keyId);
         }
     }
 }

@@ -86,6 +86,50 @@ class ResendEmailAdapterTest {
     }
 
     @Test
+    void sendsTheExplicitIdempotencyKeyExactlyAsGiven() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("https://api.resend.com");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ResendEmailAdapter adapter = adapter(builder.build());
+        String key = "another-purpose/" + OUTBOX_ID;
+        server.expect(requestTo("https://api.resend.com/emails"))
+                .andExpect(header("Idempotency-Key", key))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer test-api-key"))
+                .andRespond(withSuccess("{\"id\":\"resend-message-id\"}", MediaType.APPLICATION_JSON));
+
+        assertEquals("resend-message-id", adapter.send(request(), key));
+        server.verify();
+    }
+
+    @Test
+    void rejectsUnusableIdempotencyKeysWithoutCallingTheProvider() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("https://api.resend.com");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ResendEmailAdapter adapter = adapter(builder.build());
+
+        for (String key : new String[] {null, "", "   ", "a\r\nb", "k".repeat(257)}) {
+            assertThrows(IllegalArgumentException.class, () -> adapter.send(request(), key));
+        }
+        server.verify();
+    }
+
+    @Test
+    void explicitKeySendClassifiesFailuresLikeTheInvitationSend() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("https://api.resend.com");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ResendEmailAdapter adapter = adapter(builder.build());
+        server.expect(requestTo("https://api.resend.com/emails"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE));
+
+        ResendDeliveryException exception = assertThrows(
+                ResendDeliveryException.class,
+                () -> adapter.send(request(), "another-purpose/1")
+        );
+
+        assertEquals(ResendDeliveryException.Category.RETRYABLE, exception.getCategory());
+        server.verify();
+    }
+
+    @Test
     void classifiesRateLimitAndServerResponsesAsRetryable() {
         assertStatusCategory(409, ResendDeliveryException.Category.RETRYABLE);
         assertStatusCategory(429, ResendDeliveryException.Category.RETRYABLE);
