@@ -20,6 +20,8 @@ teamos:
   security:
     cors:
       allowed-origin: ${CORS_ALLOWED_ORIGIN:http://localhost:5173}
+  email-verification:
+    enabled: ${EMAIL_VERIFICATION_ENABLED:false}
   invitations:
     encryption:
       active-key-id: ${INVITATION_OUTBOX_ACTIVE_KEY_ID:}
